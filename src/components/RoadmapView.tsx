@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   CheckCircle2, 
@@ -35,6 +35,7 @@ import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import CornerCuts from './CornerCuts';
 import VocationalDecisionTable from './VocationalDecisionTable';
+import CareerBoardExplorer from './CareerBoardExplorer';
 
 interface RoadmapViewProps {
   onboardingData: OnboardingData;
@@ -74,6 +75,40 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [dragStart, setDragStart] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const whiteboardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const canvas = whiteboardRef.current;
+    if (!canvas || loadingRoadmap) return;
+
+    const isOverCanvas = (event: WheelEvent) => {
+      const target = event.target;
+      const bounds = canvas.getBoundingClientRect();
+      const insideBounds = event.clientX >= bounds.left && event.clientX <= bounds.right &&
+        event.clientY >= bounds.top && event.clientY <= bounds.bottom;
+      return insideBounds || (target instanceof Node && canvas.contains(target));
+    };
+
+    const preventPageScroll = (event: WheelEvent) => {
+      if (isOverCanvas(event) && event.cancelable) event.preventDefault();
+    };
+
+    const zoomOnWheel = (event: WheelEvent) => {
+      if (event.cancelable) event.preventDefault();
+      setZoom((currentZoom) => {
+        const factor = event.deltaY < 0 ? 1.08 : 1 / 1.08;
+        return Math.min(1.4, Math.max(0.35, currentZoom * factor));
+      });
+    };
+
+    window.addEventListener('wheel', preventPageScroll, { capture: true, passive: false });
+    document.addEventListener('wheel', preventPageScroll, { capture: true, passive: false });
+    canvas.addEventListener('wheel', zoomOnWheel, { passive: false });
+    return () => {
+      window.removeEventListener('wheel', preventPageScroll, true);
+      document.removeEventListener('wheel', preventPageScroll, true);
+      canvas.removeEventListener('wheel', zoomOnWheel);
+    };
+  }, [loadingRoadmap]);
 
   // Fetch custom AI template on mount / change
   useEffect(() => {
@@ -139,12 +174,15 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
   }, [currentCareer, onboardingData.industry]);
 
   // Retrieve dynamic nodes
-  const graphNodes = generateDynamicGraph(
-    currentCareer, 
-    onboardingData.stage || 'estudiante', 
-    onboardingData.industry,
-    customTemplate || undefined,
-    onboardingData.currentPosition
+  const graphNodes = useMemo(
+    () => generateDynamicGraph(
+      currentCareer,
+      onboardingData.stage || 'estudiante',
+      onboardingData.industry,
+      customTemplate || undefined,
+      onboardingData.currentPosition
+    ),
+    [currentCareer, onboardingData.stage, onboardingData.industry, onboardingData.currentPosition, customTemplate]
   );
 
   // Load status from cache or initialize
@@ -225,8 +263,6 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
     : 0;
 
   // Selected node details
-  const selectedNode = graphNodes.find(n => n.id === selectedNodeId) || graphNodes[0];
-
   // Whitelist/Filter helpers
   const isNodeDimmed = (node: GraphNode): boolean => {
     if (activeRouteFilter !== 'all' && node.route !== 'base' && node.route !== 'all' && node.route !== activeRouteFilter) {
@@ -341,19 +377,6 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
     if (!isDragging) return;
     const touch = e.touches[0];
     setPan({ x: touch.clientX - dragStart.x, y: touch.clientY - dragStart.y });
-  };
-
-  const handleWheel = (e: React.WheelEvent) => {
-    // Only zoom on wheel if mouse is in canvas
-    e.preventDefault();
-    const zoomFactor = 1.08;
-    let newZoom = zoom;
-    if (e.deltaY < 0) {
-      newZoom = Math.min(zoom * zoomFactor, 1.4);
-    } else {
-      newZoom = Math.max(zoom / zoomFactor, 0.35);
-    }
-    setZoom(newZoom);
   };
 
   // Helper views focus controls
@@ -656,8 +679,11 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
             onTouchStart={handleTouchStart}
             onTouchMove={handleTouchMove}
             onTouchEnd={handleMouseUpOrLeave}
-            onWheel={handleWheel}
-            className="relative overflow-hidden w-full h-[740px] bg-white border-2 border-brand-charcoal cursor-grab active:cursor-grabbing select-none"
+            onWheelCapture={(event) => {
+              if (event.cancelable) event.preventDefault();
+            }}
+            data-lenis-prevent-wheel
+            className="relative overflow-hidden overscroll-none touch-none w-full h-[740px] bg-white border-2 border-brand-charcoal cursor-grab active:cursor-grabbing select-none"
           >
             {/* WHITEBOARD WATERMARK GRIDS (Light Mode charcoal dot style) */}
             <div 
@@ -1121,384 +1147,14 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
           </div>
         </div>
 
-        {/* DETAILS INSPECTOR PANEL (PLACED BELOW WHITEBOARD IN FULL WIDTH) */}
-        <div className="w-full bg-white border-2 border-brand-charcoal rounded-none p-6 sm:p-8 shadow-[6px_6px_0px_rgba(51,49,51,1)] mt-4 flex flex-col justify-between relative overflow-hidden">
-          <CornerCuts size={16} color="text-brand-bg" />
-          <div>
-            
-            {/* Header of Inspector */}
-            <div className="border-b-2 border-brand-charcoal/10 pb-5 mb-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-              <div>
-                <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-brand-blue block mb-1 flex items-center gap-1.5">
-                  <Info className="h-3.5 w-3.5 text-brand-blue" /> [ INSPECTOR DE PUESTO / SKILL ]
-                </span>
-                <h3 className="text-base sm:text-2xl font-black text-brand-charcoal uppercase leading-tight">
-                  {selectedNode.title}
-                </h3>
-              </div>
-              <span className={`text-[9px] uppercase tracking-wide font-mono font-black px-3 py-1 border-2 shrink-0 w-fit ${getNodeColorClasses(selectedNode.type, false).badge}`}>
-                {selectedNode.type}
-              </span>
-            </div>
-
-            {/* Quick Learning Status Control */}
-            <div className="bg-brand-bg border-2 border-brand-charcoal rounded-none p-3.5 mb-5">
-              <span className="text-[10px] text-brand-charcoal/60 font-mono font-bold block mb-2 uppercase tracking-wide">// ACTUALIZAR TU PROGRESO:</span>
-              
-              <div className="grid grid-cols-3 gap-1.5 select-none">
-                {(['no_iniciado', 'en_progreso', 'aprendido'] as const).map((st) => {
-                  const isActive = (nodeStatuses[selectedNode.id] || 'no_iniciado') === st;
-                  let stLabel = 'Pendiente';
-                  let activeClass = 'bg-[#FFFFFF] text-brand-charcoal border-brand-charcoal';
-
-                  if (st === 'en_progreso') {
-                    stLabel = 'En curso';
-                    activeClass = 'bg-brand-light-blue text-brand-blue border-brand-blue';
-                  } else if (st === 'aprendido') {
-                    stLabel = 'Aprendido';
-                    activeClass = 'bg-emerald-100 text-emerald-700 border-emerald-500';
-                  }
-
-                  return (
-                    <button
-                      key={st}
-                      onClick={() => updateNodeStatus(selectedNode.id, st)}
-                      className={`px-1.5 py-2 text-[10px] font-mono font-black uppercase border-2 transition-all text-center cursor-pointer ${
-                        isActive 
-                          ? activeClass + ' shadow-[1px_1px_0px_rgba(51,49,51,1)]'
-                          : 'bg-white text-brand-charcoal/50 border-brand-charcoal/30 hover:text-brand-charcoal hover:border-brand-charcoal'
-                      }`}
-                    >
-                      {st === 'aprendido' && isActive ? '✓ ' : ''}
-                      {stLabel}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* General Descriptions & Multi-Industry Contexts */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 items-start mt-6 pt-6 border-t-2 border-brand-charcoal/10">
-              
-              {/* COL 1: VISIÓN GENERAL E IMPORTANCIA */}
-              <div className="space-y-5">
-                <div>
-                  <span className="text-[10px] text-brand-charcoal/50 font-mono uppercase font-bold tracking-wide block mb-1.5">[ ¿Qué es esta habilidad / puesto? ]</span>
-                  <p className="text-xs text-brand-charcoal/80 leading-relaxed bg-brand-bg p-3 border border-brand-charcoal/10 font-medium">
-                    {selectedNode.description}
-                  </p>
-                </div>
-
-                <div>
-                  <span className="text-[10px] text-brand-blue font-mono uppercase tracking-wide block mb-1.5 font-black">[ ¿Por qué es fundamental? ]</span>
-                  <p className="text-xs text-brand-charcoal/80 leading-relaxed bg-brand-light-blue/20 p-3 border border-brand-blue/20 font-medium">
-                    {selectedNode.whyItMatters}
-                  </p>
-                </div>
-
-                {/* ¿Cómo desarrollar esta habilidad / prepararse? */}
-                {selectedNode.howToDevelop && (
-                  <div className="pt-2 border-t-2 border-brand-charcoal/10">
-                    <span className="text-[10px] text-emerald-600 font-mono uppercase tracking-wide block mb-1.5 font-black flex items-center gap-1.5">
-                      <Sparkles className="h-3.5 w-3.5 text-emerald-600" /> [ ¿Cómo desarrollar la habilidad? ]
-                    </span>
-                    <div className="bg-emerald-50/30 border border-emerald-500/20 rounded-none p-3 text-xs text-brand-charcoal/80 leading-relaxed whitespace-pre-line font-medium">
-                      {selectedNode.howToDevelop}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* COL 2: COMPETENCIAS Y TRANSICIÓN */}
-              <div className="space-y-5">
-                {/* HABILIDADES REQUERIDAS (TÉCNICO & BLANDO) */}
-                {(selectedNode.requiredTechSkills || selectedNode.requiredSoftSkills) && (
-                  <div className="pt-2 border-t-2 border-brand-charcoal/10 space-y-2.5">
-                    <span className="text-[10px] text-brand-charcoal font-mono uppercase tracking-wide block mb-1.5 font-black flex items-center gap-1.5">
-                      <Briefcase className="h-3.5 w-3.5 text-brand-blue" /> [ Perfil Competencial Requerido ]
-                    </span>
-                    
-                    {selectedNode.requiredTechSkills && (
-                      <div className="bg-brand-bg border border-brand-charcoal/10 p-3">
-                        <span className="text-[9px] text-brand-blue font-mono uppercase font-black block mb-1">// Habilidades Técnicas:</span>
-                        <p className="text-[11px] text-brand-charcoal/80 leading-relaxed font-medium">
-                          {selectedNode.requiredTechSkills}
-                        </p>
-                      </div>
-                    )}
-
-                    {selectedNode.requiredSoftSkills && (
-                      <div className="bg-brand-bg border border-brand-charcoal/10 p-3">
-                        <span className="text-[9px] text-pink-600 font-mono uppercase font-black block mb-1">// Habilidades Blandas:</span>
-                        <p className="text-[11px] text-brand-charcoal/80 leading-relaxed font-medium">
-                          {selectedNode.requiredSoftSkills}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* REQUISITOS Y PREPARACIÓN ESPECÍFICA PARA PRÁCTICAS */}
-                {selectedNode.level === 'práctica' && (
-                  <div className="pt-2 border-t-2 border-brand-charcoal/10 space-y-2.5">
-                    <span className="text-[10px] text-amber-600 font-mono uppercase tracking-wide block mb-1.5 font-black flex items-center gap-1.5">
-                      <GraduationCap className="h-3.5 w-3.5 text-amber-500" /> [ Preparación para Prácticas ]
-                    </span>
-
-                    {selectedNode.practicePrepWork && (
-                      <div className="bg-amber-5/30 border border-amber-500/20 p-3">
-                        <span className="text-[9px] text-amber-600 font-mono uppercase font-black block mb-1">// Qué desarrollar para calificar:</span>
-                        <p className="text-[11px] text-brand-charcoal/80 leading-relaxed font-medium">
-                          {selectedNode.practicePrepWork}
-                        </p>
-                      </div>
-                    )}
-
-                    {selectedNode.practicePrepTools && selectedNode.practicePrepTools.length > 0 && (
-                      <div className="bg-brand-bg border border-brand-charcoal/10 p-3">
-                        <span className="text-[9px] text-cyan-600 font-mono uppercase font-black block mb-2">// Herramientas Digitales:</span>
-                        <div className="flex flex-wrap gap-1.5">
-                          {selectedNode.practicePrepTools.map((tool) => (
-                            <span key={tool} className="text-[10px] text-cyan-600 bg-cyan-500/10 border border-cyan-500/30 px-2 py-0.5 font-mono font-bold">
-                              {tool}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* BRECHA DE APRENDIZAJE: DE PRACTICANTE A JUNIOR */}
-                {selectedNode.level === 'práctica' && selectedNode.transitionGap && selectedNode.transitionGap.length > 0 && (
-                  <div className="pt-3 border-t-2 border-brand-charcoal/10 space-y-3">
-                    <span className="text-[10px] text-emerald-600 font-mono uppercase tracking-wide font-black flex items-center gap-1.5 mb-1">
-                      <Sparkles className="h-3.5 w-3.5 text-emerald-500 animate-pulse" /> [ Brecha para Ascender a Junior ]
-                    </span>
-
-                    <p className="text-[11px] text-brand-charcoal/70 leading-normal mb-1 font-medium">
-                      Para dar el salto al puesto Junior, debes adquirir estas {selectedNode.transitionGap.length} habilidades críticas durante tus prácticas:
-                    </p>
-
-                    {/* Gauge metrics */}
-                    <div className="flex items-center gap-4 bg-emerald-50/20 border border-emerald-500/20 p-3.5">
-                      {/* Radial SVG Gauge */}
-                      <div className="relative flex-shrink-0 flex items-center justify-center w-20 h-20 bg-white border border-brand-charcoal/10 rounded-full">
-                        <svg className="w-full h-full transform -rotate-90">
-                          {/* Track */}
-                          <circle
-                            cx="40"
-                            cy="40"
-                            r="32"
-                            className="stroke-brand-charcoal/10"
-                            strokeWidth="6"
-                            fill="transparent"
-                          />
-                          {/* Fill */}
-                          <circle
-                            cx="40"
-                            cy="40"
-                            r="32"
-                            className="stroke-emerald-500 transition-all duration-700 ease-out"
-                            strokeWidth="6"
-                            strokeDasharray={201.1}
-                            strokeDashoffset={201.1 - (201.1 * Math.round(((masteredTransitionGaps[selectedNode.id] || []).length / selectedNode.transitionGap.length) * 100)) / 100}
-                            strokeLinecap="round"
-                            fill="transparent"
-                          />
-                        </svg>
-                        {/* Inner Text */}
-                        <div className="absolute flex flex-col items-center justify-center select-none">
-                          <span className="text-sm sm:text-base font-black text-brand-charcoal font-mono leading-none">
-                            {Math.round(((masteredTransitionGaps[selectedNode.id] || []).length / selectedNode.transitionGap.length) * 100)}%
-                          </span>
-                          <span className="text-[8px] text-emerald-600 font-mono font-bold mt-0.5 uppercase tracking-tight">
-                            Listo
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Metric labels & text */}
-                      <div className="flex-1 space-y-1">
-                        <span className="text-[9px] text-emerald-600 font-mono uppercase tracking-wider font-bold">
-                          PROGRESO DE BRECHA
-                        </span>
-                        <h4 className="text-[12px] font-black text-brand-charcoal leading-tight">
-                          {(masteredTransitionGaps[selectedNode.id] || []).length} de {selectedNode.transitionGap.length} Dominados
-                        </h4>
-                        <p className="text-[10px] text-brand-charcoal/60 leading-snug font-medium">
-                          {Math.round(((masteredTransitionGaps[selectedNode.id] || []).length / selectedNode.transitionGap.length) * 100) === 100
-                            ? "¡Excelente! Has cerrado toda la brecha."
-                            : "Domina las habilidades para calificar."}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Interactive Cards for each Gap */}
-                    <div className="space-y-2 pt-1">
-                      {selectedNode.transitionGap.map((gap) => {
-                        const isMastered = (masteredTransitionGaps[selectedNode.id] || []).includes(gap.name);
-                        
-                        // Type config
-                        const typeConfig = {
-                          herramienta: {
-                            bg: 'bg-white border-cyan-500/20 hover:border-cyan-500/40',
-                            badge: 'bg-cyan-500/10 text-cyan-600 border-cyan-500/20',
-                            label: '🛠️ Herramienta',
-                          },
-                          técnica: {
-                            bg: 'bg-white border-indigo-500/20 hover:border-indigo-500/40',
-                            badge: 'bg-indigo-500/10 text-indigo-600 border-indigo-500/20',
-                            label: '⚡ Técnica',
-                          },
-                          blanda: {
-                            bg: 'bg-white border-pink-500/20 hover:border-pink-500/40',
-                            badge: 'bg-pink-500/10 text-pink-600 border-pink-500/20',
-                            label: '💬 Blanda',
-                          }
-                        }[gap.type] || {
-                          bg: 'bg-white border-brand-charcoal/20',
-                          badge: 'bg-brand-bg text-brand-charcoal border-brand-charcoal/20',
-                          label: 'Habilidad',
-                        };
-
-                        return (
-                          <div
-                            key={gap.name}
-                            className={`transition-all duration-300 rounded-none p-3 border-2 ${
-                              isMastered 
-                                ? 'bg-emerald-50 border-emerald-500 text-emerald-800' 
-                                : typeConfig.bg + ' border-brand-charcoal/30'
-                            }`}
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="space-y-1 flex-1">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <span className={`text-[9px] px-1.5 py-0.5 rounded border font-mono font-bold uppercase ${
-                                    isMastered ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20' : typeConfig.badge
-                                  }`}>
-                                    {typeConfig.label}
-                                  </span>
-                                  <span className={`text-[12px] font-black uppercase ${isMastered ? 'text-emerald-700 line-through' : 'text-brand-charcoal'}`}>
-                                    {gap.name}
-                                  </span>
-                                </div>
-                                <p className={`text-[11px] leading-relaxed font-medium ${isMastered ? 'text-emerald-600/80' : 'text-brand-charcoal/70'}`}>
-                                  {gap.desc}
-                                </p>
-                              </div>
-                              <button
-                                onClick={() => toggleGapMastered(selectedNode.id, gap.name)}
-                                className={`flex-shrink-0 w-5.5 h-5.5 rounded border-2 border-brand-charcoal flex items-center justify-center transition-all duration-300 cursor-pointer ${
-                                  isMastered
-                                    ? 'bg-emerald-500 text-white'
-                                    : 'bg-white text-brand-charcoal/30 hover:text-brand-blue hover:border-brand-blue'
-                                }`}
-                                title={isMastered ? "Marcar como pendiente" : "Marcar como dominado"}
-                              >
-                                {isMastered ? (
-                                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7" />
-                                  </svg>
-                                ) : (
-                                  <span className="text-xs font-bold font-mono">+</span>
-                                )}
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* COL 3: ENTORNO LABORAL, PROYECTOS Y REQUISITOS */}
-              <div className="space-y-5">
-                {/* DYNAMIC INDUSTRIAL VARIATION CONTEXTS */}
-                {selectedNode.industries && selectedNode.industries.length > 0 && (
-                  <div className="pt-2 border-t-2 border-brand-charcoal/10">
-                    <span className="text-[10px] text-brand-charcoal/50 font-mono uppercase tracking-wide block mb-2 font-black">
-                      // Variación según la industria:
-                    </span>
-                    <div className="space-y-2">
-                      {selectedNode.industries.map((ind) => (
-                        <div key={ind.name} className="bg-brand-bg border border-brand-charcoal/10 p-2.5">
-                          <span className="text-[10px] font-black text-brand-blue block mb-0.5 font-mono">🏢 EN {ind.name.toUpperCase()}:</span>
-                          <p className="text-[10.5px] text-brand-charcoal/80 leading-normal font-medium">{ind.detail}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Contextualized skills & tools */}
-                {selectedNode.relatedTools && selectedNode.relatedTools.length > 0 && (
-                  <div className="pt-2 border-t-2 border-brand-charcoal/10">
-                    <span className="text-[10px] text-brand-charcoal/50 font-mono uppercase tracking-wide block mb-1.5 font-bold">Herramientas asociadas:</span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {selectedNode.relatedTools.map((tool) => (
-                        <span key={tool} className="text-[10px] text-cyan-600 bg-cyan-500/10 border border-cyan-500/20 px-2.5 py-1 font-mono font-bold flex items-center gap-1">
-                          <Wrench className="h-2.5 w-2.5" /> {tool}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Suggested Portafolio Project */}
-                {selectedNode.suggestedProject && (
-                  <div className="pt-2 border-t-2 border-brand-charcoal/10">
-                    <div className="flex items-center gap-1 mb-1.5 text-emerald-600">
-                      <FileText className="h-3.5 w-3.5" />
-                      <span className="text-[10px] font-mono uppercase tracking-wide font-black">[ PROYECTO DE CV RECOMENDADO ]</span>
-                    </div>
-                    <div className="bg-emerald-50/10 border border-emerald-500/20 p-3">
-                      <p className="text-xs text-brand-charcoal/80 leading-relaxed font-medium">
-                        {selectedNode.suggestedProject}
-                      </p>
-                      <p className="text-[9px] text-brand-charcoal/50 mt-2 italic leading-relaxed font-medium font-mono">
-                        💡 Consejo: Agrega este entregable a tu portafolio o Git para certificar tu dominio técnico.
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {/* Requirements & Milestones */}
-                {(selectedNode.practiceReq || selectedNode.juniorReq) && (
-                  <div className="pt-3 border-t-2 border-brand-charcoal/10 space-y-2">
-                    <span className="text-[10px] text-brand-charcoal/50 font-mono uppercase tracking-wide block mb-1 font-bold">Requisitos de Contratación:</span>
-                    
-                    {selectedNode.practiceReq && (
-                      <div className="text-[10.5px] text-brand-charcoal/80 flex items-start gap-1.5 font-medium">
-                        <span className="text-amber-500 mt-0.5">▪</span>
-                        <span><strong className="text-amber-600 font-black">Prácticas:</strong> {selectedNode.practiceReq}</span>
-                      </div>
-                    )}
-
-                    {selectedNode.juniorReq && (
-                      <div className="text-[10.5px] text-brand-charcoal/80 flex items-start gap-1.5 font-medium">
-                        <span className="text-rose-500 mt-0.5">▪</span>
-                        <span><strong className="text-rose-500 font-black">Puesto Junior:</strong> {selectedNode.juniorReq}</span>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-              </div>
-            </div>
-
-          </div>
-
-          <div className="mt-6 pt-4 border-t-2 border-brand-charcoal/10 bg-brand-light-blue/20 p-3.5 border border-brand-blue/10 flex flex-col gap-1.5">
-            <span className="text-[10px] text-brand-blue font-mono font-black uppercase tracking-wider block">🏆 TIP DE INSERCIÓN PROFESIONAL:</span>
-            <span className="text-[10.5px] text-brand-charcoal/70 leading-normal font-medium">
-              Domina las herramientas principales y valida tu aprendizaje resolviendo los <strong>Proyectos de CV</strong>. Los reclutadores priorizan perfiles que demuestran destreza autónoma resolviendo casos reales.
-            </span>
-          </div>
-
-        </div>
-
+        <CareerBoardExplorer
+          nodes={graphNodes}
+          selectedNodeId={selectedNodeId}
+          onSelectNode={(nodeId) => {
+            setSelectedNodeId(nodeId);
+            centerOnNode(nodeId);
+          }}
+        />
       </div>
 
       {/* 2.5 CAREER PROGRESSION ANALYSIS PANEL - REPOSICIONADO ABAJO DE LA PIZARRA */}

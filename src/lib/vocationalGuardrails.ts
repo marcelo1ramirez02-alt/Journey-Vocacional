@@ -93,6 +93,8 @@ export function evaluateVocationalGuardrails(
 
   const reminderSuffix = currentQuestionReminder
     ? `\n\nVolvamos al escenario actual: "${currentQuestionReminder}" Cuéntame tu respuesta con tus propias palabras.`
+    : context === 'interview'
+    ? `\n\nVolvamos al escenario actual de aquí abajo y cuéntame qué opción te motiva más o qué camino crearías.`
     : `\n\nPregúntame sobre tus 3 caminos recomendados, diferencias entre carreras de 5 años vs. técnicas de 3 años, pensiones/becas o puestos laborales.`;
 
   // 1. Check PII (Protecting minor privacy)
@@ -134,8 +136,9 @@ export function evaluateVocationalGuardrails(
   // 5. Check gibberish / keyboard mashing (e.g. "asdfasdf", "12345", repeated single chars) when no quick option is chosen
   if (!hasSelectedQuickOptions && text.length > 0) {
     const cleaned = text.replace(/[^a-záéíóúñA-ZÁÉÍÓÚÑ0-9]/g, '');
+    const isSingleOptionChoice = /^[abc]$/i.test(cleaned);
     const isTooShortOrMeaningless =
-      cleaned.length < 2 ||
+      (!isSingleOptionChoice && cleaned.length < 2) ||
       /^(.)\1{3,}$/i.test(cleaned) ||
       /^(asdf|qwer|zxcv|jaja|jeje|xd+|lol|hola|nose|nada)+$/i.test(cleaned);
 

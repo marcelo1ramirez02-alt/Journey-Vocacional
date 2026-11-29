@@ -32,11 +32,17 @@ interface OnboardingFormProps {
   onCancel: () => void;
 }
 
+interface InterviewOption {
+  label: string;
+  description: string;
+}
+
 interface InterviewChatMessage {
   id: string;
   role: 'assistant' | 'user';
   badge?: string;
   reaction?: string;
+  options?: InterviewOption[];
   content: string;
   insight?: string;
   isGuardrailIntervention?: boolean;
@@ -92,6 +98,73 @@ function cleanBadge(raw?: string): string {
   return (raw || '')
     .replace(/^MENSAJE \d+ DE \d+\s*·\s*/i, '')
     .trim();
+}
+
+function normalizeInterviewOptions(
+  rawOptions: unknown,
+  rawQuestion?: string
+): { options: InterviewOption[]; cleanedQuestion: string } {
+  if (Array.isArray(rawOptions) && rawOptions.length > 0) {
+    const valid = rawOptions
+      .filter((o) => o && typeof o === 'object' && (o as any).description)
+      .map((o: any, idx: number) => ({
+        label: String(o.label || `Opción ${String.fromCharCode(65 + idx)}`)
+          .replace(/^\s*[-•*]\s*/, '')
+          .replace(/:\s*$/, '')
+          .trim(),
+        description: String(o.description || '').trim()
+      }))
+      .filter((o) => o.description.length > 0);
+
+    if (valid.length > 0) {
+      return { options: valid, cleanedQuestion: (rawQuestion || '').trim() };
+    }
+  }
+
+  // Fallback parser if the model placed "- Opción A: ..." lines inside nextQuestion
+  const lines = (rawQuestion || '').split('\n');
+  const extracted: InterviewOption[] = [];
+  const remainingLines: string[] = [];
+
+  for (const line of lines) {
+    const match = line.match(/^\s*[-•*]?\s*(Opci[oó]n\s+[A-C])\s*:\s*(.+)$/i);
+    if (match) {
+      extracted.push({
+        label: match[1].trim(),
+        description: match[2].trim()
+      });
+    } else if (line.trim()) {
+      remainingLines.push(line.trim());
+    }
+  }
+
+  return {
+    options: extracted,
+    cleanedQuestion: extracted.length > 0 ? remainingLines.join('\n').trim() : (rawQuestion || '').trim()
+  };
+}
+
+const CONFIDENCE_NOTE = 'Puedes escribirlo con total confianza.';
+
+// Ensures the closing question invites the student's own idea + the confidence note
+function withConfidenceNote(question: string, hasOptions: boolean): string {
+  const q = (question || '').trim();
+  if (!q || !hasOptions) return q;
+  if (/con total confianza/i.test(q)) return q;
+  return `${q} ${CONFIDENCE_NOTE}`;
+}
+
+function formatMessageForHistory(msg: InterviewChatMessage): string {
+  if (msg.role === 'user') return msg.content;
+  const parts: string[] = [];
+  if (msg.reaction?.trim()) parts.push(msg.reaction.trim());
+  if (msg.options && msg.options.length > 0) {
+    parts.push(
+      msg.options.map((opt) => `- ${opt.label}: ${opt.description}`).join('\n')
+    );
+  }
+  if (msg.content?.trim()) parts.push(msg.content.trim());
+  return parts.join('\n').trim();
 }
 
 export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormProps) {
@@ -174,12 +247,14 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
       }
 
       const data = await res.json();
-      if (!data?.nextQuestion) {
+      if (!data?.nextQuestion && !data?.reaction) {
         throw new Error('El LLM de Agent Platform no devolvió un escenario inicial válido.');
       }
 
       const topicLabel = cleanBadge(data.currentTopicBadge) || 'ESCENARIO INICIAL';
       setWorkingHypothesis(data.workingHypothesis || 'Explorando inclinación vocacional inicial');
+      const { options: startOptions, cleanedQuestion: startClosingQuestion } =
+        normalizeInterviewOptions(data.options, data.nextQuestion);
 
       setMessages([
         {
@@ -187,7 +262,8 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
           role: 'assistant',
           badge: `MENSAJE 1 DE ${TOTAL_EXCHANGE_MESSAGES} · ${topicLabel}`,
           reaction: data.reaction || '',
-          content: data.nextQuestion,
+          options: startOptions,
+          content: withConfidenceNote(startClosingQuestion, startOptions.length > 0),
           timestamp: 'Ahora'
         }
       ]);
@@ -217,19 +293,22 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [messages, isLlmTyping]);
 
-  // Last valid (non-guardrail) assistant question in the chat stream
-  const lastValidAssistantQuestion =
-    [...messages]
-      .reverse()
-      .find((m) => m.role === 'assistant' && !m.isGuardrailIntervention)?.content || '';
+  // Last valid (non-guardrail) assistant message in the chat stream
+  const lastValidAssistantMsg = [...messages]
+    .reverse()
+    .find((m) => m.role === 'assistant' && !m.isGuardrailIntervention);
+
+  const lastValidAssistantQuestion = lastValidAssistantMsg
+    ? formatMessageForHistory(lastValidAssistantMsg)
+    : '';
 
   const validMessagesCount = messages.filter((m) => !m.isGuardrailIntervention).length;
 
   // Send the student's message and let Agent Platform LLM dynamically generate the next scenario/question
-  const handleSendTurn = async () => {
+  const handleSendTurn = async (overrideText?: string) => {
     if (isLlmTyping || isGeneratingFinal || isInitError || lastCompletedPayload) return;
 
-    const freeText = chatInput.trim();
+    const freeText = (typeof overrideText === 'string' ? overrideText : chatInput).trim();
     if (!freeText) {
       setErrorMsg('Escribe tu respuesta en el chat para continuar la conversación con el Orientador IA.');
       return;
@@ -242,8 +321,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
       freeText,
       false,
       offTopicStrikes,
-      'interview',
-      lastValidAssistantQuestion
+      'interview'
     );
 
     if (!guardrailCheck.allowed) {
@@ -267,7 +345,8 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
             ? `🛡️ GUARDRAIL · INSISTENCIA DETECTADA (#${nextStrikes})`
             : '🛡️ GUARDRAIL VOCACIONAL · FOCO DEL ASISTENTE',
         reaction: guardrailCheck.redirectMessage,
-        content: lastValidAssistantQuestion,
+        options: lastValidAssistantMsg?.options,
+        content: lastValidAssistantMsg?.content || '',
         isGuardrailIntervention: true,
         timestamp: 'Ahora'
       };
@@ -298,7 +377,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
         .filter((m) => !m.isGuardrailIntervention)
         .map((m) => ({
           role: m.role,
-          content: m.reaction ? `${m.reaction} ${m.content}`.trim() : m.content
+          content: formatMessageForHistory(m)
         }));
 
       const res = await fetch('/api/vocational/interview', {
@@ -344,7 +423,8 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
           reaction:
             data.reaction ||
             'Mi única función es ser tu Orientador Vocacional IA en Journey. No puedo responder consultas fuera de este ámbito.',
-          content: lastValidAssistantQuestion || data.nextQuestion,
+          options: lastValidAssistantMsg?.options,
+          content: lastValidAssistantMsg?.content || data.nextQuestion || '',
           isGuardrailIntervention: true,
           timestamp: 'Ahora'
         };
@@ -406,12 +486,15 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
         // Append LLM dynamic response + next adaptive scenario (Messages 3, 5, 7, 9, 11, 13, 15, 17, 19)
         const nextTurn = studentTurnNumber + 1;
         const topicLabel = cleanBadge(data.currentTopicBadge) || 'SIGUIENTE ESCENARIO';
+        const { options: turnOptions, cleanedQuestion: turnClosingQuestion } =
+          normalizeInterviewOptions(data.options, data.nextQuestion);
         const assistantMsgObj: InterviewChatMessage = {
           id: `assistant-${nextTurn}-${Date.now()}`,
           role: 'assistant',
           badge: `MENSAJE ${studentMsgIndexIn20 + 1} DE ${TOTAL_EXCHANGE_MESSAGES} · ${topicLabel}`,
           reaction: data.reaction || '',
-          content: data.nextQuestion || '',
+          options: turnOptions,
+          content: withConfidenceNote(turnClosingQuestion, turnOptions.length > 0),
           insight: data.extractedInsight || '',
           timestamp: 'Ahora'
         };
@@ -781,12 +864,12 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
                     )}
                   </div>
 
-                  {/* Personalized LLM reaction to previous student turn */}
+                  {/* Concise LLM bridge & scenario intro */}
                   {msg.reaction && (
                     <p
-                      className={`text-xs font-medium leading-relaxed whitespace-pre-line ${
-                        msg.content
-                          ? 'text-brand-charcoal/85 mb-2 pb-2 border-b border-brand-charcoal/10'
+                      className={`text-xs sm:text-sm font-medium leading-relaxed whitespace-pre-line ${
+                        msg.isGuardrailIntervention && (msg.options?.length || msg.content)
+                          ? 'text-brand-charcoal mb-2 pb-2 border-b border-amber-700/20'
                           : 'text-brand-charcoal'
                       }`}
                     >
@@ -794,11 +877,30 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
                     </p>
                   )}
 
-                  {/* Main dynamic scenario/question or user answer */}
+                  {/* Structured Option A / Option B bullet list */}
+                  {isAssistant && msg.options && msg.options.length > 0 && (
+                    <ul className="my-2.5 space-y-1.5 border-l-2 border-brand-blue/40 pl-3">
+                      {msg.options.map((opt, idx) => (
+                        <li
+                          key={`${msg.id}-opt-${idx}`}
+                          className="text-xs sm:text-sm leading-snug text-brand-charcoal/90"
+                        >
+                          <span className="font-black text-brand-charcoal">
+                            - {opt.label}:
+                          </span>{' '}
+                          <span className="font-medium">{opt.description}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {/* Closing open question or user answer */}
                   {msg.content && (
                     <p
-                      className={`text-xs sm:text-sm leading-snug ${
-                        isAssistant ? 'font-black text-brand-charcoal' : 'font-medium text-white'
+                      className={`text-xs sm:text-sm leading-snug whitespace-pre-line ${
+                        isAssistant
+                          ? 'font-black text-brand-charcoal mt-2'
+                          : 'font-medium text-white'
                       }`}
                     >
                       {msg.content}
@@ -903,7 +1005,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
           <button
             type="button"
             disabled={isLlmTyping || isInitError || Boolean(lastCompletedPayload)}
-            onClick={handleSendTurn}
+            onClick={() => handleSendTurn()}
             className="brutalist-button brutalist-button-primary text-xs py-2.5 px-5 font-mono font-black uppercase flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <CornerCuts size={6} color="text-brand-blue" />
