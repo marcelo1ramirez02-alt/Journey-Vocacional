@@ -9,8 +9,10 @@ app.use(express.json());
 
 // Lazy initialization of Vertex AI (Model Garden / Agent Platform GCP)
 let aiClient: GoogleGenAI | null = null;
+let aiClientSignature = '';
 
 function getVertexModel(): string {
+  dotenv.config({ override: true });
   return process.env.VERTEX_AI_MODEL?.trim() || 'gemma-4-26b-a4b-it-maas';
 }
 
@@ -100,16 +102,21 @@ async function generateStructuredJson(
 }
 
 function getVertexAIClient(): GoogleGenAI {
-  if (!aiClient) {
-    const apiKey =
-      process.env.AGENT_PLATFORM_API_KEY?.trim() ||
-      process.env.VERTEX_AI_API_KEY?.trim() ||
-      process.env.GOOGLE_CLOUD_API_KEY?.trim();
+  dotenv.config({ override: true });
 
-    const project = process.env.GOOGLE_CLOUD_PROJECT?.trim();
-    const location = process.env.GOOGLE_CLOUD_LOCATION?.trim() || 'us-central1';
-    const serviceAccountJson = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim();
+  const apiKey =
+    process.env.AGENT_PLATFORM_API_KEY?.trim() ||
+    process.env.VERTEX_AI_API_KEY?.trim() ||
+    process.env.GOOGLE_CLOUD_API_KEY?.trim() ||
+    '';
 
+  const project = process.env.GOOGLE_CLOUD_PROJECT?.trim() || '';
+  const location = process.env.GOOGLE_CLOUD_LOCATION?.trim() || 'us-central1';
+  const serviceAccountJson = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim() || '';
+
+  const signature = `${apiKey}|${project}|${location}|${Boolean(serviceAccountJson)}`;
+
+  if (!aiClient || aiClientSignature !== signature) {
     if (apiKey) {
       // Vertex AI / Gemini Enterprise Agent Platform Express Mode (API Key)
       aiClient = new GoogleGenAI({
@@ -135,6 +142,7 @@ function getVertexAIClient(): GoogleGenAI {
         'Configuración de Vertex AI incompleta: define AGENT_PLATFORM_API_KEY (o VERTEX_AI_API_KEY) para Express Mode, o GOOGLE_CLOUD_PROJECT y GOOGLE_CLOUD_LOCATION para autenticación IAM/ADC.'
       );
     }
+    aiClientSignature = signature;
   }
   return aiClient;
 }
@@ -744,6 +752,16 @@ PREGUNTA ACTUAL DEL ESTUDIANTE O SU FAMILIA:
     console.error('Error in /api/vocational/chat:', err);
     res.status(500).json({ error: err.message || 'Error en el chat vocacional' });
   }
+});
+
+// Lightweight API health check
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, model: getVertexModel() });
+});
+
+// Always return JSON for unmatched /api routes
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: `Ruta API no encontrada: ${req.method} ${req.originalUrl}` });
 });
 
 export default app;

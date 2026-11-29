@@ -162,6 +162,11 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
       });
 
       if (!res.ok) {
+        if (res.status === 404) {
+          throw new Error(
+            'El servidor activo en localhost:3000 es una instancia anterior que aún no cargó /api/vocational/interview. En tu terminal detén el servidor con Ctrl + C, ejecuta "npm run dev" nuevamente y pulsa Reintentar.'
+          );
+        }
         const errData = await res.json().catch(() => ({}));
         throw new Error(
           errData?.error || 'No se pudo conectar con el LLM de Agent Platform para iniciar el chat.'
@@ -312,6 +317,11 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
       });
 
       if (!res.ok) {
+        if (res.status === 404) {
+          throw new Error(
+            'El servidor activo en localhost:3000 es una instancia anterior que aún no cargó /api/vocational/interview. En tu terminal detén el servidor con Ctrl + C, ejecuta "npm run dev" nuevamente y pulsa Reintentar.'
+          );
+        }
         const errData = await res.json().catch(() => ({}));
         throw new Error(
           errData?.error || 'Error al comunicarse con el LLM de Agent Platform.'
