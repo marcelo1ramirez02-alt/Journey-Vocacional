@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Analytics } from '@vercel/analytics/react';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
 import OnboardingForm from './components/OnboardingForm';
@@ -115,6 +116,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-brand-bg text-brand-charcoal font-sans selection:bg-brand-blue selection:text-white">
       <Analytics />
+      <SpeedInsights />
       
       {/* Navbar header */}
       <Navbar 
