@@ -1,6 +1,5 @@
 import React from 'react';
-import { motion } from 'motion/react';
-import { Sparkles, Map, Compass, TrendingUp, Cpu, Network } from 'lucide-react';
+import { Map, Compass, TrendingUp, Cpu, MessageSquare, ShieldCheck, GraduationCap } from 'lucide-react';
 import CornerCuts from './CornerCuts';
 
 interface HeroProps {
@@ -12,7 +11,7 @@ export default function Hero({ onStartOnboarding, onExploreCaminos }: HeroProps)
   return (
     <section 
       id="hero" 
-      className="relative overflow-hidden bg-brand-bg pt-12 pb-16 md:pt-16 md:pb-24 lg:pt-24 lg:pb-32 border-b-2 border-brand-charcoal"
+      className="relative overflow-hidden bg-brand-bg pt-12 pb-16 md:pt-16 md:pb-24 lg:pt-20 lg:pb-28 border-b-2 border-brand-charcoal"
       data-scroll-section
     >
       {/* Decorative Grid Background */}
@@ -36,37 +35,46 @@ export default function Hero({ onStartOnboarding, onExploreCaminos }: HeroProps)
 
       <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         
-        {/* Top Info Banner (Assemble style) */}
+        {/* Top Info Banner */}
         <div className="flex justify-center mb-8">
-          <span className="font-mono text-xs font-bold uppercase tracking-wider text-brand-charcoal bg-[#FFFFFF] border-2 border-brand-charcoal px-4 py-1.5 shadow-[2px_2px_0px_rgba(51,49,51,1)]">
-            [ plataforma interactiva / estudiantes y recién egresados / copiloto de carrera ]
+          <span className="font-mono text-xs font-bold uppercase tracking-wider text-brand-charcoal bg-[#FFFFFF] border-2 border-brand-charcoal px-4 py-1.5 shadow-[2px_2px_0px_rgba(51,49,51,1)] text-center">
+            [ orientador vocacional autónomo ]
           </span>
         </div>
 
-        {/* Title (Brutalist style, large, lowercase) */}
+        {/* Title */}
         <div className="text-center max-w-4xl mx-auto mb-10">
           <h1 
             className="text-4xl font-black uppercase tracking-tight text-brand-charcoal sm:text-5xl md:text-6xl lg:text-7.5xl leading-[1.05]"
             data-scroll
             data-scroll-speed="0.2"
           >
-            descubre tu{' '}
+            elige qué{' '}
             <span className="text-white bg-brand-blue px-3 py-1 inline-block border-2 border-brand-charcoal transform -rotate-1 relative">
               <CornerCuts size={10} color="text-brand-bg" />
-              roadmap
+              estudiar
             </span>{' '}
-            profesional con IA
+            con claridad y sin presión
           </h1>
         </div>
 
-        {/* Two Column Layout (Assemble style) */}
+        {/* Two Column Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start mt-12">
           
           {/* Left Column: Description & CTAs */}
           <div className="lg:col-span-5 space-y-6 lg:text-left text-center">
             <p className="text-sm sm:text-base md:text-lg text-brand-charcoal/80 font-medium leading-relaxed">
-              Explora los caminos que puede tomar tu carrera, descubre áreas especializadas y genera una ruta personalizada para empezar tus prácticas o construir tu futuro profesional hoy mismo.
+              Conecta tus talentos e intereses con el mercado laboral real y el presupuesto de tu familia para elegir una carrera con futuro, sin dudas ni arrepentimientos en el primer año.
             </p>
+
+            <div className="flex flex-wrap justify-center lg:justify-start gap-2 text-[10px] font-mono font-bold uppercase">
+              <span className="bg-emerald-500/10 text-emerald-700 border border-emerald-600/30 px-2.5 py-1 flex items-center gap-1">
+                <ShieldCheck className="h-3.5 w-3.5" /> Protegemos tu privacidad
+              </span>
+              <span className="bg-brand-light-blue text-brand-blue border border-brand-blue/30 px-2.5 py-1">
+                🧭 La herramienta orienta, tú decides
+              </span>
+            </div>
             
             <div className="flex flex-col sm:flex-row justify-center lg:justify-start items-center gap-4 pt-2">
               <button
@@ -74,8 +82,8 @@ export default function Hero({ onStartOnboarding, onExploreCaminos }: HeroProps)
                 className="w-full sm:w-auto brutalist-button brutalist-button-primary text-xs sm:text-sm font-bold uppercase px-8 py-4 flex items-center justify-center gap-2"
               >
                 <CornerCuts color="text-brand-bg" size={8} />
-                <Compass className="h-4.5 w-4.5 shrink-0" />
-                Generar mi roadmap
+                <MessageSquare className="h-4.5 w-4.5 shrink-0" />
+                Iniciar Orientación IA
               </button>
               
               <button
@@ -84,12 +92,12 @@ export default function Hero({ onStartOnboarding, onExploreCaminos }: HeroProps)
               >
                 <CornerCuts color="text-brand-bg" size={8} />
                 <Map className="h-4.5 w-4.5 shrink-0" />
-                Explorar caminos
+                Explorar 40 Carreras
               </button>
             </div>
           </div>
 
-          {/* Right Column: Visual Simulator Box (Assemble Image Style) */}
+          {/* Right Column: Visual Simulator Box */}
           <div 
             className="lg:col-span-7 relative"
             data-scroll
@@ -108,13 +116,13 @@ export default function Hero({ onStartOnboarding, onExploreCaminos }: HeroProps)
                   </div>
                   <div className="flex items-center gap-1.5 bg-white border-2 border-brand-charcoal px-3 py-1 text-[10px] font-mono font-black uppercase text-brand-charcoal">
                     <Cpu className="h-3.5 w-3.5 text-brand-blue" />
-                    <span>Generador v1.4</span>
+                    <span>Orientador Vocacional</span>
                   </div>
                 </div>
 
                 {/* Node Simulation Tree */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6 relative">
-                  {/* Connectors (Brutalist style solid paths) */}
+                  {/* Connectors */}
                   <div className="hidden md:block absolute inset-0 pointer-events-none" style={{ zIndex: 0 }}>
                     <svg className="w-full h-full text-brand-charcoal" fill="none">
                       <path d="M 170,45 L 290,45 M 480,45 L 610,45 M 170,45 Q 230,110 290,110" stroke="currentColor" strokeWidth="2" strokeDasharray="6 6" />
@@ -125,12 +133,12 @@ export default function Hero({ onStartOnboarding, onExploreCaminos }: HeroProps)
                   <div className="relative z-10 flex flex-col items-center p-4 border-2 border-brand-charcoal bg-white">
                     <CornerCuts size={10} color="text-brand-light-blue" />
                     <div className="flex h-10 w-10 items-center justify-center border-2 border-brand-charcoal bg-brand-light-blue text-brand-blue mb-3">
-                      <Network className="h-5 w-5" />
+                      <MessageSquare className="h-5 w-5" />
                     </div>
-                    <h4 className="text-xs font-black uppercase font-mono text-brand-charcoal">1. Tu Carrera</h4>
-                    <p className="text-[10px] text-brand-charcoal/60 text-center mt-1">Ej. Administración de Empresas</p>
+                    <h4 className="text-xs font-black uppercase font-mono text-brand-charcoal text-center">1. Interés Vocacional</h4>
+                    <p className="text-[10px] text-brand-charcoal/60 text-center mt-1">Intereses, cursos fuertes y presupuesto familiar</p>
                     <div className="mt-3 flex flex-wrap justify-center gap-1">
-                      <span className="text-[9px] font-bold font-mono bg-brand-bg border border-brand-charcoal px-1.5 py-0.5">Finanzas</span>
+                      <span className="text-[9px] font-bold font-mono bg-brand-bg border border-brand-charcoal px-1.5 py-0.5">4.° y 5.° Sec</span>
                     </div>
                   </div>
 
@@ -140,10 +148,10 @@ export default function Hero({ onStartOnboarding, onExploreCaminos }: HeroProps)
                     <div className="flex h-10 w-10 items-center justify-center border-2 border-brand-charcoal bg-brand-blue text-white mb-3">
                       <Compass className="h-5 w-5" />
                     </div>
-                    <h4 className="text-xs font-black uppercase font-mono text-brand-blue">2. Especialidad</h4>
-                    <p className="text-[10px] text-brand-charcoal/60 text-center mt-1">Especialización de Mercado</p>
+                    <h4 className="text-xs font-black uppercase font-mono text-brand-blue text-center">2. Mesa de Decisión</h4>
+                    <p className="text-[10px] text-brand-charcoal/60 text-center mt-1">Compara 3 caminos lado a lado + Chat IA</p>
                     <div className="mt-3 flex flex-wrap justify-center gap-1">
-                      <span className="text-[9px] font-bold font-mono bg-brand-blue text-white px-1.5 py-0.5">FP&A</span>
+                      <span className="text-[9px] font-bold font-mono bg-brand-blue text-white px-1.5 py-0.5">3 Caminos</span>
                     </div>
                   </div>
 
@@ -151,12 +159,12 @@ export default function Hero({ onStartOnboarding, onExploreCaminos }: HeroProps)
                   <div className="relative z-10 flex flex-col items-center p-4 border-2 border-brand-charcoal bg-white">
                     <CornerCuts size={10} color="text-brand-light-blue" />
                     <div className="flex h-10 w-10 items-center justify-center border-2 border-brand-charcoal bg-[#FEE2E2] text-rose-600 mb-3">
-                      <TrendingUp className="h-5 w-5" />
+                      <GraduationCap className="h-5 w-5" />
                     </div>
-                    <h4 className="text-xs font-black uppercase font-mono text-brand-charcoal">3. Crecimiento</h4>
-                    <p className="text-[10px] text-brand-charcoal/60 text-center mt-1">Escalera Corporativa</p>
+                    <h4 className="text-xs font-black uppercase font-mono text-brand-charcoal text-center">3. Puestos y Mapa</h4>
+                    <p className="text-[10px] text-brand-charcoal/60 text-center mt-1">Salidas laborales y árbol de carrera real</p>
                     <div className="mt-3 flex flex-wrap justify-center gap-1">
-                      <span className="text-[9px] font-bold font-mono bg-brand-bg border border-brand-charcoal px-1.5 py-0.5">Gerente</span>
+                      <span className="text-[9px] font-bold font-mono bg-brand-bg border border-brand-charcoal px-1.5 py-0.5">Empleabilidad</span>
                     </div>
                   </div>
                 </div>

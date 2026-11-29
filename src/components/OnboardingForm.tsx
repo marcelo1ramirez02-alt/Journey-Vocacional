@@ -1,7 +1,30 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { User, Mail, GraduationCap, Briefcase, ArrowRight, ArrowLeft, Sparkles, Building2 } from 'lucide-react';
-import { OnboardingData } from '../types';
+import {
+  Sparkles,
+  ArrowLeft,
+  ShieldCheck,
+  ShieldAlert,
+  Send,
+  Bot,
+  User,
+  RotateCcw,
+  RefreshCw
+} from 'lucide-react';
+import {
+  OnboardingData,
+  VocationalCareer,
+  RecommendedCareerPath
+} from '../types';
+import {
+  MANANTIAL_CAREERS
+} from '../data/manantialData';
+import {
+  fetchCareersFromSupabase
+} from '../lib/supabaseClient';
+import {
+  evaluateVocationalGuardrails
+} from '../lib/vocationalGuardrails';
 import CornerCuts from './CornerCuts';
 
 interface OnboardingFormProps {
@@ -9,456 +32,907 @@ interface OnboardingFormProps {
   onCancel: () => void;
 }
 
+interface InterviewChatMessage {
+  id: string;
+  role: 'assistant' | 'user';
+  badge?: string;
+  reaction?: string;
+  content: string;
+  insight?: string;
+  isGuardrailIntervention?: boolean;
+  timestamp: string;
+}
+
+interface AccumulatedVocationalProfile {
+  intereses: string;
+  fortalezas: string;
+  estiloTrabajo: string;
+  cursosFuertes: string;
+  cursosOActividadesAEvitar: string;
+  planFamiliarModalidad: string;
+  presupuestoInferidoSoles: number;
+  preocupacion: string;
+}
+
+interface RecommendationRequestPayload {
+  studentProfile: {
+    profileId?: string;
+    alias: string;
+    edad: number;
+    grado: string;
+    ciudad: string;
+    intereses: string;
+    fortalezas: string;
+    estiloTrabajo: string;
+    cursosFuertes: string;
+    cursosOActividadesAEvitar: string;
+    presupuestoMensualSoles: number;
+    preferencia: string;
+    preocupacion: string;
+    situationAnswers: Array<{ situationId: number; question: string; answer: string }>;
+  };
+  conversationHistory: Array<{ role: 'assistant' | 'user'; content: string }>;
+}
+
+const TOTAL_EXCHANGE_MESSAGES = 20; // 10 AI turns + 10 Student turns = 20 messages exchanged
+const TOTAL_STUDENT_TURNS = 10;
+
+const EMPTY_PROFILE: AccumulatedVocationalProfile = {
+  intereses: '',
+  fortalezas: '',
+  estiloTrabajo: '',
+  cursosFuertes: '',
+  cursosOActividadesAEvitar: '',
+  planFamiliarModalidad: '',
+  presupuestoInferidoSoles: 0,
+  preocupacion: ''
+};
+
+function cleanBadge(raw?: string): string {
+  return (raw || '')
+    .replace(/^MENSAJE \d+ DE \d+\s*·\s*/i, '')
+    .trim();
+}
+
 export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormProps) {
-  const [step, setStep] = useState<number>(1);
-  const [selectedIndustryKey, setSelectedIndustryKey] = useState<string>('tecnologia');
-  const [customIndustryText, setCustomIndustryText] = useState<string>('');
-  
-  const [industriesList, setIndustriesList] = useState<Array<{ id: string; label: string; desc: string }>>([]);
-  const [loadingIndustries, setLoadingIndustries] = useState<boolean>(false);
-  const [industryFetchError, setIndustryFetchError] = useState<string | null>(null);
-  const [fetchedCareer, setFetchedCareer] = useState<string>('');
+  // Student turn number (1..10), where each turn = 1 AI message + 1 Student message (total 20 messages)
+  const [studentTurnNumber, setStudentTurnNumber] = useState<number>(1);
 
-  const [formData, setFormData] = useState<OnboardingData>({
-    fullName: '',
-    email: '',
-    career: '',
-    stage: 'estudiante',
-    areaOfInterest: 'General',
-    objective: 'Desarrollo Profesional',
-    industry: 'Tecnología',
-    currentPosition: ''
-  });
+  // Anonymous alias & school grade
+  const [anonymousAlias, setAnonymousAlias] = useState<string>('Estudiante Explorador');
+  const [selectedGrado, setSelectedGrado] = useState<string>('5.° de secundaria');
 
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  // Dynamic accumulated profile & working hypothesis inferred progressively by the LLM
+  const [accumulatedProfile, setAccumulatedProfile] =
+    useState<AccumulatedVocationalProfile>(EMPTY_PROFILE);
+  const [workingHypothesis, setWorkingHypothesis] = useState<string>('');
 
-  const validateStep1 = () => {
-    const newErrors: Record<string, string> = {};
-    if (!formData.fullName.trim()) {
-      newErrors.fullName = 'Por favor ingresa tu nombre completo';
-    }
-    if (!formData.email.trim()) {
-      newErrors.email = 'Por favor ingresa tu correo electrónico';
-    } else if (!/\S+@\S+\.\S+/.test(formData.email)) {
-      newErrors.email = 'Ingresa un correo electrónico válido';
-    }
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
+  // Live chat messages history generated dynamically by Agent Platform LLM
+  const [messages, setMessages] = useState<InterviewChatMessage[]>([]);
 
-  const validateStep2 = () => {
-    const newErrors: Record<string, string> = {};
-    if (!formData.career.trim()) {
-      newErrors.career = 'Por favor ingresa el nombre de tu carrera profesional';
-    }
-    if (['practicante_pre', 'practicante_pro', 'junior'].includes(formData.stage) && (!formData.currentPosition || !formData.currentPosition.trim())) {
-      newErrors.currentPosition = 'Por favor ingresa tu puesto actual, anterior o al que deseas apuntar';
-    }
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
+  // Free conversational input box
+  const [chatInput, setChatInput] = useState<string>('');
 
-  const validateStep3 = () => {
-    const newErrors: Record<string, string> = {};
-    if (selectedIndustryKey === 'otra' && !customIndustryText.trim()) {
-      newErrors.industry = 'Por favor escribe el nombre de la industria';
-    }
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
+  // Raw Q&A pairs for Supabase session logging
+  const [qaLog, setQaLog] = useState<
+    Array<{ situationId: number; question: string; answer: string }>
+  >([]);
 
-  const fetchDynamicIndustries = async (careerName: string) => {
-    const trimmed = careerName.trim();
-    if (fetchedCareer === trimmed && industriesList.length > 0) {
-      return; // Already loaded
-    }
-    setLoadingIndustries(true);
-    setIndustryFetchError(null);
+  // Catalog from Supabase
+  const [careersCatalog, setCareersCatalog] = useState<VocationalCareer[]>(MANANTIAL_CAREERS);
+
+  // LLM typing state & final recommendation generation state
+  const [isLlmTyping, setIsLlmTyping] = useState<boolean>(true);
+  const [isGeneratingFinal, setIsGeneratingFinal] = useState<boolean>(false);
+  const [isInitError, setIsInitError] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [recommendErrorMsg, setRecommendErrorMsg] = useState<string | null>(null);
+  const [lastCompletedPayload, setLastCompletedPayload] =
+    useState<RecommendationRequestPayload | null>(null);
+  const [offTopicStrikes, setOffTopicStrikes] = useState<number>(0);
+
+  const hasInitializedRef = useRef<boolean>(false);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  const startDynamicInterview = async () => {
+    setIsLlmTyping(true);
+    setIsInitError(false);
+    setErrorMsg(null);
+    setRecommendErrorMsg(null);
+    setLastCompletedPayload(null);
+    setStudentTurnNumber(1);
+    setChatInput('');
+    setQaLog([]);
+    setOffTopicStrikes(0);
+    setAccumulatedProfile(EMPTY_PROFILE);
+    setWorkingHypothesis('');
+    setMessages([]);
+
     try {
-      const res = await fetch('/api/industries', {
+      const res = await fetch('/api/vocational/interview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          career: trimmed,
-          currentPosition: formData.currentPosition || '',
-          stage: formData.stage
-        }),
+        body: JSON.stringify({
+          action: 'start',
+          turnNumber: 0,
+          alias: anonymousAlias,
+          grado: selectedGrado,
+          sessionSeed: Date.now()
+        })
       });
+
       if (!res.ok) {
-        let errMsg = 'Error al conectar con la IA';
-        try {
-          const errData = await res.json();
-          if (errData && errData.error) {
-            errMsg = `Error de la IA: ${errData.error}`;
-          }
-        } catch (_) {}
-        throw new Error(errMsg);
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(
+          errData?.error || 'No se pudo conectar con el LLM de Agent Platform para iniciar el chat.'
+        );
       }
+
       const data = await res.json();
-      if (data.industries && Array.isArray(data.industries)) {
-        setIndustriesList(data.industries);
-        setFetchedCareer(trimmed);
-        if (data.industries.length > 0) {
-          setSelectedIndustryKey(data.industries[0].id);
+      if (!data?.nextQuestion) {
+        throw new Error('El LLM de Agent Platform no devolvió un escenario inicial válido.');
+      }
+
+      const topicLabel = cleanBadge(data.currentTopicBadge) || 'ESCENARIO INICIAL';
+      setWorkingHypothesis(data.workingHypothesis || 'Explorando inclinación vocacional inicial');
+
+      setMessages([
+        {
+          id: `welcome-msg-${Date.now()}`,
+          role: 'assistant',
+          badge: `MENSAJE 1 DE ${TOTAL_EXCHANGE_MESSAGES} · ${topicLabel}`,
+          reaction: data.reaction || '',
+          content: data.nextQuestion,
+          timestamp: 'Ahora'
         }
+      ]);
+    } catch (err: any) {
+      setIsInitError(true);
+      setErrorMsg(
+        err?.message ||
+          'No se pudo iniciar la conversación en vivo con Agent Platform. Revisa tu conexión e inténtalo de nuevo.'
+      );
+    } finally {
+      setIsLlmTyping(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchCareersFromSupabase().then(({ careers }) => {
+      setCareersCatalog(careers);
+    });
+
+    if (!hasInitializedRef.current) {
+      hasInitializedRef.current = true;
+      startDynamicInterview();
+    }
+  }, []);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [messages, isLlmTyping]);
+
+  // Last valid (non-guardrail) assistant question in the chat stream
+  const lastValidAssistantQuestion =
+    [...messages]
+      .reverse()
+      .find((m) => m.role === 'assistant' && !m.isGuardrailIntervention)?.content || '';
+
+  const validMessagesCount = messages.filter((m) => !m.isGuardrailIntervention).length;
+
+  // Send the student's message and let Agent Platform LLM dynamically generate the next scenario/question
+  const handleSendTurn = async () => {
+    if (isLlmTyping || isGeneratingFinal || isInitError || lastCompletedPayload) return;
+
+    const freeText = chatInput.trim();
+    if (!freeText) {
+      setErrorMsg('Escribe tu respuesta en el chat para continuar la conversación con el Orientador IA.');
+      return;
+    }
+
+    setErrorMsg(null);
+
+    // LAYER 1 GUARDRAIL: Deterministic pre-LLM check for off-topic, jailbreaks, PII, or insistence
+    const guardrailCheck = evaluateVocationalGuardrails(
+      freeText,
+      false,
+      offTopicStrikes,
+      'interview',
+      lastValidAssistantQuestion
+    );
+
+    if (!guardrailCheck.allowed) {
+      const nextStrikes = offTopicStrikes + 1;
+      setOffTopicStrikes(nextStrikes);
+
+      const userBlockedMsg: InterviewChatMessage = {
+        id: `user-blocked-${studentTurnNumber}-${Date.now()}`,
+        role: 'user',
+        badge: 'FUERA DE CONTEXTO · NO CONTABILIZADO',
+        content: freeText,
+        isGuardrailIntervention: true,
+        timestamp: 'Ahora'
+      };
+
+      const guardrailAssistantMsg: InterviewChatMessage = {
+        id: `guardrail-${studentTurnNumber}-${Date.now()}`,
+        role: 'assistant',
+        badge:
+          nextStrikes >= 2
+            ? `🛡️ GUARDRAIL · INSISTENCIA DETECTADA (#${nextStrikes})`
+            : '🛡️ GUARDRAIL VOCACIONAL · FOCO DEL ASISTENTE',
+        reaction: guardrailCheck.redirectMessage,
+        content: lastValidAssistantQuestion,
+        isGuardrailIntervention: true,
+        timestamp: 'Ahora'
+      };
+
+      setMessages((prev) => [...prev, userBlockedMsg, guardrailAssistantMsg]);
+      setChatInput('');
+      return;
+    }
+
+    // Append student message optimistically (Message 2, 4, 6, ..., 20 of 20)
+    const studentMsgIndexIn20 = studentTurnNumber * 2;
+    const optimisticUserMsgId = `user-${studentTurnNumber}-${Date.now()}`;
+    const userMsgObj: InterviewChatMessage = {
+      id: optimisticUserMsgId,
+      role: 'user',
+      badge: `MENSAJE ${studentMsgIndexIn20} DE ${TOTAL_EXCHANGE_MESSAGES}`,
+      content: freeText,
+      timestamp: 'Ahora'
+    };
+
+    const updatedMessages = [...messages, userMsgObj];
+    setMessages(updatedMessages);
+    setChatInput('');
+    setIsLlmTyping(true);
+
+    try {
+      const validHistoryForLlm = updatedMessages
+        .filter((m) => !m.isGuardrailIntervention)
+        .map((m) => ({
+          role: m.role,
+          content: m.reaction ? `${m.reaction} ${m.content}`.trim() : m.content
+        }));
+
+      const res = await fetch('/api/vocational/interview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          alias: anonymousAlias,
+          grado: selectedGrado,
+          turnNumber: studentTurnNumber,
+          userMessage: freeText,
+          accumulatedProfile,
+          workingHypothesis,
+          offTopicStrikes,
+          conversationHistory: validHistoryForLlm
+        })
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(
+          errData?.error || 'Error al comunicarse con el LLM de Agent Platform.'
+        );
+      }
+
+      const data = await res.json();
+      const llmFlaggedOffTopic = Boolean(data.isOffTopicOrInvalid);
+      const llmGuardrailReason = data.guardrailReason || 'Consulta fuera del contexto vocacional';
+
+      // LAYER 2 GUARDRAIL: If Agent Platform LLM flagged the message as off-topic/derailment, DO NOT advance turn
+      if (llmFlaggedOffTopic) {
+        const nextStrikes = offTopicStrikes + 1;
+        setOffTopicStrikes(nextStrikes);
+
+        const llmGuardrailMsg: InterviewChatMessage = {
+          id: `llm-guardrail-${studentTurnNumber}-${Date.now()}`,
+          role: 'assistant',
+          badge: `🛡️ GUARDRAIL IA · ${llmGuardrailReason.toUpperCase()}`,
+          reaction:
+            data.reaction ||
+            'Mi única función es ser tu Orientador Vocacional IA en Journey. No puedo responder consultas fuera de este ámbito.',
+          content: lastValidAssistantQuestion || data.nextQuestion,
+          isGuardrailIntervention: true,
+          timestamp: 'Ahora'
+        };
+
+        setMessages((prev) => [
+          ...prev.map((m) =>
+            m.id === optimisticUserMsgId
+              ? {
+                  ...m,
+                  isGuardrailIntervention: true,
+                  badge: 'FUERA DE CONTEXTO · NO CONTABILIZADO'
+                }
+              : m
+          ),
+          llmGuardrailMsg
+        ]);
+        setIsLlmTyping(false);
+        return;
+      }
+
+      // Valid vocational turn -> reset strike counter, update profile & log Q&A
+      setOffTopicStrikes(0);
+
+      const nextProfileState: AccumulatedVocationalProfile = {
+        intereses: data.updatedProfile?.intereses || accumulatedProfile.intereses || freeText,
+        fortalezas: data.updatedProfile?.fortalezas || accumulatedProfile.fortalezas,
+        estiloTrabajo: data.updatedProfile?.estiloTrabajo || accumulatedProfile.estiloTrabajo,
+        cursosFuertes: data.updatedProfile?.cursosFuertes || accumulatedProfile.cursosFuertes,
+        cursosOActividadesAEvitar:
+          data.updatedProfile?.cursosOActividadesAEvitar ||
+          accumulatedProfile.cursosOActividadesAEvitar,
+        planFamiliarModalidad:
+          data.updatedProfile?.planFamiliarModalidad ||
+          accumulatedProfile.planFamiliarModalidad,
+        presupuestoInferidoSoles:
+          Number(data.updatedProfile?.presupuestoInferidoSoles) ||
+          accumulatedProfile.presupuestoInferidoSoles ||
+          0,
+        preocupacion: data.updatedProfile?.preocupacion || accumulatedProfile.preocupacion
+      };
+
+      setAccumulatedProfile(nextProfileState);
+      if (data.workingHypothesis) {
+        setWorkingHypothesis(data.workingHypothesis);
+      }
+
+      const updatedQaLog = [
+        ...qaLog,
+        {
+          situationId: studentTurnNumber,
+          question: lastValidAssistantQuestion,
+          answer: freeText
+        }
+      ];
+      setQaLog(updatedQaLog);
+      setIsLlmTyping(false);
+
+      if (studentTurnNumber < TOTAL_STUDENT_TURNS) {
+        // Append LLM dynamic response + next adaptive scenario (Messages 3, 5, 7, 9, 11, 13, 15, 17, 19)
+        const nextTurn = studentTurnNumber + 1;
+        const topicLabel = cleanBadge(data.currentTopicBadge) || 'SIGUIENTE ESCENARIO';
+        const assistantMsgObj: InterviewChatMessage = {
+          id: `assistant-${nextTurn}-${Date.now()}`,
+          role: 'assistant',
+          badge: `MENSAJE ${studentMsgIndexIn20 + 1} DE ${TOTAL_EXCHANGE_MESSAGES} · ${topicLabel}`,
+          reaction: data.reaction || '',
+          content: data.nextQuestion || '',
+          insight: data.extractedInsight || '',
+          timestamp: 'Ahora'
+        };
+        setMessages((prev) => [...prev, assistantMsgObj]);
+        setStudentTurnNumber(nextTurn);
       } else {
-        throw new Error('Formato de respuesta incorrecto');
+        // 20th message (Student #10) completed! Do NOT append message #21; proceed directly to 3 career recommendations
+        const payload: RecommendationRequestPayload = {
+          studentProfile: {
+            alias: `${anonymousAlias.trim() || 'Estudiante Anónimo'} (${selectedGrado})`,
+            edad: selectedGrado.includes('4') ? 15 : 16,
+            grado: selectedGrado,
+            ciudad: 'Perú',
+            intereses: nextProfileState.intereses || updatedQaLog[0]?.answer || '',
+            fortalezas: nextProfileState.fortalezas || updatedQaLog[1]?.answer || '',
+            estiloTrabajo: nextProfileState.estiloTrabajo || '',
+            cursosFuertes: nextProfileState.cursosFuertes || '',
+            cursosOActividadesAEvitar: nextProfileState.cursosOActividadesAEvitar || '',
+            presupuestoMensualSoles: nextProfileState.presupuestoInferidoSoles || 1000,
+            preferencia:
+              nextProfileState.planFamiliarModalidad ||
+              'Plan abierto/por definir en familia (comparar opción pública/beca, técnica de 3 años y universitaria)',
+            preocupacion: nextProfileState.preocupacion || freeText,
+            situationAnswers: updatedQaLog
+          },
+          conversationHistory: validHistoryForLlm
+        };
+
+        setLastCompletedPayload(payload);
+        await generateVocationalRecommendations(payload);
       }
     } catch (err: any) {
-      console.error('Error fetching industries:', err);
-      setIndustryFetchError(err.message || 'No pudimos generar industrias con IA. Usando una lista general de respaldo.');
-      const defaultList = [
-        { id: 'tecnologia', label: 'Tecnología y SaaS', desc: 'Startups, desarrollo de software, redes, hardware, ERPs, apps y productos digitales.' },
-        { id: 'consumo_masivo', label: 'Consumo Masivo y Retail', desc: 'Supermercados, distribución, retail y marcas de consumo masivo.' },
-        { id: 'banca', label: 'Banca y Seguros', desc: 'Bancos, fondos, seguros y corporativos financieros.' },
-        { id: 'mineria', label: 'Minería, Energía y Petróleo', desc: 'Campamentos, producción, logística pesada, SST y recursos.' },
-        { id: 'consultoria', label: 'Consultoría y Servicios', desc: 'Asesoramiento legal, auditoría, PMO y consultoría estratégica.' },
-        { id: 'agro', label: 'Agroexportación y Alimentaria', desc: 'Comercio exterior, fábricas de alimentos, agroempresas y aduanas.' },
-        { id: 'otra', label: 'Otra industria...', desc: 'Ingresa un sector o rubro específico personalizado.' }
-      ];
-      setIndustriesList(defaultList);
-      setSelectedIndustryKey('tecnologia');
-    } finally {
-      setLoadingIndustries(false);
+      // Revert optimistic user message and restore text in input so student doesn't lose their message
+      setMessages((prev) => prev.filter((m) => m.id !== optimisticUserMsgId));
+      setChatInput(freeText);
+      setIsLlmTyping(false);
+      setErrorMsg(
+        err?.message ||
+          'Hubo un problema de conexión con Agent Platform. Tus datos siguen intactos, vuelve a enviar tu mensaje.'
+      );
     }
   };
 
-  const handleNext = () => {
-    if (step === 1) {
-      if (validateStep1()) {
-        setStep(2);
-      }
-    } else if (step === 2) {
-      if (validateStep2()) {
-        setStep(3);
-        fetchDynamicIndustries(formData.career);
-      }
-    } else if (step === 3) {
-      if (validateStep3()) {
-        // Resolve final industry name
-        let finalIndustry = 'Tecnología';
-        const matchingIndustryObj = industriesList.find(ind => ind.id === selectedIndustryKey);
-        if (selectedIndustryKey === 'otra') {
-          finalIndustry = customIndustryText.trim();
-        } else if (matchingIndustryObj) {
-          finalIndustry = matchingIndustryObj.label;
-        }
+  const generateVocationalRecommendations = async (payload: RecommendationRequestPayload) => {
+    setIsGeneratingFinal(true);
+    setRecommendErrorMsg(null);
 
-        const finalData = {
-          ...formData,
-          industry: finalIndustry
-        };
-        onSubmit(finalData);
+    try {
+      const res = await fetch('/api/vocational/recommend', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentProfile: payload.studentProfile,
+          careersCatalog,
+          conversationHistory: payload.conversationHistory
+        })
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(
+          errData?.error || 'No se pudieron generar los 3 caminos desde Agent Platform.'
+        );
       }
+
+      const data = await res.json();
+      if (!data || !Array.isArray(data.recommendations) || data.recommendations.length < 3) {
+        throw new Error('La respuesta de recomendaciones vocacionales llegó incompleta.');
+      }
+
+      const counselorGreeting = data.counselorGreeting || '';
+      const enrichedRecommendations: RecommendedCareerPath[] = data.recommendations
+        .slice(0, 3)
+        .map((rec: any, index: number) => {
+          const found =
+            careersCatalog.find((c) => c.id === rec.careerId) ||
+            careersCatalog.find(
+              (c) => c.nombre.toLowerCase() === (rec.nombre || '').toLowerCase()
+            ) ||
+            careersCatalog[index];
+
+          return {
+            careerId: found.id,
+            nombre: found.nombre,
+            tipo: found.tipo,
+            area: found.area,
+            duracion_anios: found.duracion_anios,
+            pension_mensual_min_soles_ref: found.pension_mensual_min_soles_ref,
+            pension_mensual_max_soles_ref: found.pension_mensual_max_soles_ref,
+            requisitos: found.requisitos,
+            cursos_relacionados: found.cursos_relacionados,
+            intereses_afines: found.intereses_afines,
+            salidas_laborales: found.salidas_laborales,
+            affinityScore: rec.affinityScore || 94 - index * 3,
+            badgeLabel: rec.badgeLabel || `Camino ${index + 1} · Recomendado`,
+            whyItFitsStudent: rec.whyItFitsStudent,
+            familyPeaceOfMind: rec.familyPeaceOfMind,
+            suggestedJobRoles:
+              Array.isArray(rec.suggestedJobRoles) && rec.suggestedJobRoles.length > 0
+                ? rec.suggestedJobRoles
+                : found.salidas_laborales.split(';').map((s) => s.trim())
+          };
+        });
+
+      const firstCareer = enrichedRecommendations[0];
+      const sp = payload.studentProfile;
+
+      const finalOnboardingData: OnboardingData = {
+        fullName: sp.alias,
+        email: 'anonimo@journey.vocacional',
+        career: firstCareer.nombre,
+        stage: 'estudiante',
+        areaOfInterest: firstCareer.area,
+        objective: 'Orientación Vocacional Secundaria',
+        industry: firstCareer.area,
+        currentPosition: '',
+        profileId: sp.profileId,
+        edad: sp.edad,
+        grado: sp.grado,
+        ciudad: sp.ciudad,
+        intereses: sp.intereses,
+        fortalezas: sp.fortalezas,
+        estiloTrabajo: sp.estiloTrabajo,
+        cursosFuertes: sp.cursosFuertes,
+        cursosOActividadesAEvitar: sp.cursosOActividadesAEvitar,
+        presupuestoMensualSoles: sp.presupuestoMensualSoles,
+        preferencia: sp.preferencia,
+        preocupacion: sp.preocupacion,
+        counselorGreeting,
+        recommendedPaths: enrichedRecommendations,
+        situationAnswers: sp.situationAnswers
+      };
+
+      setIsGeneratingFinal(false);
+      onSubmit(finalOnboardingData);
+    } catch (err: any) {
+      setIsGeneratingFinal(false);
+      setRecommendErrorMsg(
+        err?.message ||
+          'Ocurrió un error al generar tu Mesa de Decisión con Agent Platform. No perdiste tus 20 mensajes, puedes reintentarlo ahora.'
+      );
     }
   };
 
-  const handleBack = () => {
-    if (step > 1) {
-      setStep(prev => prev - 1);
-    } else {
-      onCancel();
-    }
-  };
+  const progressPercentage = Math.round(
+    (Math.max(1, validMessagesCount) / TOTAL_EXCHANGE_MESSAGES) * 100
+  );
 
-  const stages = [
-    { id: 'estudiante', label: 'Estudiante', desc: 'Ciclos iniciales o intermedios' },
-    { id: 'practicante_pre', label: 'Practicante Pre', desc: 'Últimos ciclos (7° a 10°)' },
-    { id: 'practicante_pro', label: 'Practicante Pro (Egresado)', desc: 'Prácticas profesionales post-grado' },
-    { id: 'junior', label: 'Junior / Analyst / Specialist', desc: 'Trabajo formal de tiempo completo' }
-  ];
-
-  const progressPercentage = (step / 3) * 100;
+  if (isGeneratingFinal) {
+    return (
+      <div className="mx-auto max-w-3xl bg-[#FFFFFF] border-2 border-brand-charcoal p-8 sm:p-12 shadow-[6px_6px_0px_rgba(51,49,51,1)] relative overflow-hidden text-center">
+        <CornerCuts size={16} color="text-brand-bg" />
+        <div className="inline-flex p-4 bg-brand-light-blue border-2 border-brand-charcoal shadow-[3px_3px_0px_rgba(51,49,51,1)] mb-6">
+          <Sparkles className="h-8 w-8 text-brand-blue animate-spin" />
+        </div>
+        <h3 className="text-xl sm:text-2xl font-black uppercase text-brand-charcoal">
+          El LLM de Agent Platform está infiriendo tus 3 caminos tras los 20 mensajes...
+        </h3>
+        <p className="text-xs sm:text-sm text-brand-charcoal/70 mt-2 max-w-lg mx-auto font-medium">
+          Cruzando toda nuestra conversación (tus intereses, fortalezas, estilo de trabajo, cursos fuertes, lo que prefieres evitar y el plan en casa) con las{' '}
+          <strong>40 carreras universitarias y técnicas</strong>.
+        </p>
+        <div className="w-full max-w-md mx-auto bg-brand-bg border-2 border-brand-charcoal h-3 mt-8 overflow-hidden">
+          <div className="bg-brand-blue h-full w-3/4 animate-pulse border-r border-brand-charcoal" />
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div id="onboarding-card" className="mx-auto max-w-2xl bg-[#FFFFFF] border-2 border-brand-charcoal p-6 sm:p-8 shadow-[6px_6px_0px_rgba(51,49,51,1)] relative overflow-hidden">
+    <div
+      id="onboarding-card"
+      className="mx-auto max-w-3xl bg-[#FFFFFF] border-2 border-brand-charcoal p-4 sm:p-7 shadow-[6px_6px_0px_rgba(51,49,51,1)] relative overflow-hidden"
+    >
       <CornerCuts size={16} color="text-brand-bg" />
 
-      {/* Header Info */}
-      <div className="mb-6 flex items-center justify-between">
-        <div>
-          <span className="text-[10px] font-bold font-mono uppercase tracking-wider text-brand-charcoal/60">[ PASO {step} DE 3 ]</span>
-          <h3 className="text-lg font-black uppercase tracking-tight text-brand-charcoal mt-1">
-            {step === 1 && 'Datos de Registro'}
-            {step === 2 && 'Carrera y Nivel'}
-            {step === 3 && 'Rubro e Industria'}
-          </h3>
+      {/* Top Chat Window Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 mb-4 border-b-2 border-brand-charcoal/15">
+        <div className="flex items-center gap-2.5">
+          <div className="bg-brand-blue text-white p-2 border-2 border-brand-charcoal relative">
+            <Bot className="h-4 w-4" />
+            <span className="absolute -bottom-1 -right-1 h-2.5 w-2.5 bg-emerald-500 border border-brand-charcoal rounded-full" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs sm:text-sm font-black uppercase font-mono text-brand-charcoal">
+                Conversación Dinámica con tu Orientador IA
+              </span>
+              <span className="text-[9px] font-mono font-black uppercase bg-brand-light-blue text-brand-blue border border-brand-blue/30 px-1.5 py-0.5">
+                Agent Platform LLM
+              </span>
+            </div>
+            <p className="text-[10px] font-mono text-brand-charcoal/60">
+              Cada respuesta tuya crea el siguiente escenario · En 20 mensajes (10 míos y 10 tuyos) inferimos tus 3 caminos
+            </p>
+          </div>
         </div>
-        <div className="flex items-center gap-1.5 bg-brand-light-blue border-2 border-brand-charcoal px-3 py-1 font-mono text-[9px] font-bold text-brand-charcoal uppercase">
-          <Sparkles className="h-3.5 w-3.5 text-brand-blue" />
-          <span>IA Copilot</span>
+
+        <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-auto">
+          <span className="inline-flex items-center gap-1 bg-amber-50 border border-amber-600/40 px-2 py-1 text-[10px] font-mono font-bold text-amber-800 uppercase">
+            <ShieldAlert className="h-3.5 w-3.5" /> Guardrails Activos
+          </span>
+          <span className="inline-flex items-center gap-1 bg-emerald-50 border border-emerald-600/30 px-2.5 py-1 text-[10px] font-mono font-bold text-emerald-700 uppercase">
+            <ShieldCheck className="h-3.5 w-3.5" /> Sin datos personales
+          </span>
         </div>
       </div>
 
-      {/* Progress Bar */}
-      <div className="w-full bg-[#FFFFFF] border-2 border-brand-charcoal h-3 mb-8 overflow-hidden relative">
-        <motion.div 
+      {/* Anonymous Alias & Grade Bar */}
+      <div className="mb-4 bg-brand-bg border-2 border-brand-charcoal p-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        <div className="flex-1">
+          <label className="block text-[9px] font-black font-mono uppercase text-brand-charcoal/70 mb-1">
+            TU APODO O ALIAS ANÓNIMO EN EL CHAT
+          </label>
+          <input
+            type="text"
+            value={anonymousAlias}
+            onChange={(e) => setAnonymousAlias(e.target.value)}
+            className="w-full border-2 border-brand-charcoal bg-white px-3 py-1 text-xs font-mono font-bold text-brand-charcoal focus:border-brand-blue focus:outline-none"
+            placeholder="Ej. Explorador Gamer, Creativa16..."
+          />
+        </div>
+        <div>
+          <label className="block text-[9px] font-black font-mono uppercase text-brand-charcoal/70 mb-1">
+            GRADO ESCOLAR
+          </label>
+          <div className="flex gap-1.5">
+            {['4.° de secundaria', '5.° de secundaria'].map((g) => (
+              <button
+                key={g}
+                type="button"
+                onClick={() => setSelectedGrado(g)}
+                className={`px-2.5 py-1 text-[10px] font-mono font-black uppercase border-2 border-brand-charcoal cursor-pointer ${
+                  selectedGrado === g
+                    ? 'bg-brand-blue text-white'
+                    : 'bg-white text-brand-charcoal'
+                }`}
+              >
+                {g}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* 20-Message Dynamic Progress Bar */}
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="text-[10px] font-black font-mono uppercase tracking-wider text-brand-blue bg-brand-light-blue border border-brand-blue/30 px-2.5 py-0.5">
+          [ CONVERSACIÓN GENERADA POR IA · TURNO {studentTurnNumber} DE {TOTAL_STUDENT_TURNS} ]
+        </span>
+        <span className="text-[10px] font-mono font-bold text-brand-charcoal/70">
+          {validMessagesCount} de {TOTAL_EXCHANGE_MESSAGES} mensajes intercambiados
+        </span>
+      </div>
+
+      <div className="w-full bg-[#FFFFFF] border-2 border-brand-charcoal h-2 mb-3 overflow-hidden relative">
+        <motion.div
           className="bg-brand-blue h-full border-r border-brand-charcoal"
-          initial={{ width: '33%' }}
+          initial={{ width: '5%' }}
           animate={{ width: `${progressPercentage}%` }}
-          transition={{ duration: 0.3 }}
+          transition={{ duration: 0.25 }}
         />
       </div>
 
-      {/* Form Steps */}
-      <div className="min-h-[260px]">
-        <AnimatePresence mode="wait">
-          {step === 1 && (
-            <motion.div
-              key="step1"
-              initial={{ opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -20 }}
-              transition={{ duration: 0.2 }}
-              className="space-y-5"
-            >
-              <p className="text-xs text-brand-charcoal/70 font-medium">
-                Antes de generar tu roadmap dinámico, ingresa tus datos básicos para poder personalizar la experiencia y guardar tu progreso en la beta.
-              </p>
-
-              <div>
-                <label className="block text-[10px] font-black font-mono text-brand-charcoal uppercase tracking-wider mb-2">Nombre completo</label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none">
-                    <User className="h-4.5 w-4.5 text-brand-charcoal/60" />
-                  </div>
-                  <input
-                    type="text"
-                    value={formData.fullName}
-                    onChange={(e) => setFormData(prev => ({ ...prev, fullName: e.target.value }))}
-                    className="block w-full border-2 border-brand-charcoal bg-white p-3.5 pl-10 text-xs font-mono font-bold text-brand-charcoal placeholder-brand-charcoal/40 focus:border-brand-blue focus:outline-none"
-                    placeholder="Marcelo Ramírez"
-                    required
-                  />
-                </div>
-                {errors.fullName && <p className="text-red-500 font-mono text-[10px] font-bold mt-1.5">{errors.fullName}</p>}
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-black font-mono text-brand-charcoal uppercase tracking-wider mb-2">Correo electrónico</label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none">
-                    <Mail className="h-4.5 w-4.5 text-brand-charcoal/60" />
-                  </div>
-                  <input
-                    type="email"
-                    value={formData.email}
-                    onChange={(e) => setFormData(prev => ({ ...prev, email: e.target.value }))}
-                    className="block w-full border-2 border-brand-charcoal bg-white p-3.5 pl-10 text-xs font-mono font-bold text-brand-charcoal placeholder-brand-charcoal/40 focus:border-brand-blue focus:outline-none"
-                    placeholder="ejemplo@correo.com"
-                    required
-                  />
-                </div>
-                {errors.email && <p className="text-red-500 font-mono text-[10px] font-bold mt-1.5">{errors.email}</p>}
-              </div>
-            </motion.div>
+      {/* Live Discovered Profile Pills */}
+      {(accumulatedProfile.intereses ||
+        accumulatedProfile.fortalezas ||
+        accumulatedProfile.estiloTrabajo ||
+        accumulatedProfile.cursosFuertes ||
+        accumulatedProfile.cursosOActividadesAEvitar ||
+        accumulatedProfile.planFamiliarModalidad) && (
+        <div className="mb-3 bg-brand-light-blue/30 border border-brand-charcoal/30 px-3 py-2 flex flex-wrap items-center gap-1.5">
+          <span className="text-[9px] font-mono font-black uppercase text-brand-blue mr-1">
+            🧠 Lo que la IA va descubriendo:
+          </span>
+          {accumulatedProfile.intereses && (
+            <span className="text-[9px] font-mono font-bold bg-white border border-brand-charcoal px-2 py-0.5 text-brand-charcoal">
+              🎯 Interés detectado
+            </span>
           )}
+          {accumulatedProfile.fortalezas && (
+            <span className="text-[9px] font-mono font-bold bg-white border border-brand-charcoal px-2 py-0.5 text-brand-charcoal">
+              ⚡ Rol práctico
+            </span>
+          )}
+          {accumulatedProfile.estiloTrabajo && (
+            <span className="text-[9px] font-mono font-bold bg-white border border-brand-charcoal px-2 py-0.5 text-brand-charcoal">
+              🏢 Entorno: {accumulatedProfile.estiloTrabajo.slice(0, 24)}
+            </span>
+          )}
+          {accumulatedProfile.cursosFuertes && (
+            <span className="text-[9px] font-mono font-bold bg-white border border-brand-charcoal px-2 py-0.5 text-brand-charcoal">
+              📚 Cursos: {accumulatedProfile.cursosFuertes.slice(0, 26)}
+            </span>
+          )}
+          {accumulatedProfile.cursosOActividadesAEvitar && (
+            <span className="text-[9px] font-mono font-bold bg-rose-50 border border-rose-600/40 px-2 py-0.5 text-rose-800">
+              🚫 Evitar: {accumulatedProfile.cursosOActividadesAEvitar.slice(0, 24)}
+            </span>
+          )}
+          {accumulatedProfile.planFamiliarModalidad && (
+            <span className="text-[9px] font-mono font-bold bg-emerald-50 border border-emerald-700/40 px-2 py-0.5 text-emerald-800">
+              🏠 {accumulatedProfile.planFamiliarModalidad.slice(0, 32)}
+            </span>
+          )}
+        </div>
+      )}
 
-          {step === 2 && (
-            <motion.div
-              key="step2"
-              initial={{ opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -20 }}
-              transition={{ duration: 0.2 }}
-              className="space-y-6"
-            >
-              {/* Career input */}
-              <div>
-                <label className="block text-[10px] font-black font-mono text-brand-charcoal uppercase tracking-wider mb-2">¿Qué carrera estudias o estudiaste?</label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none">
-                    <GraduationCap className="h-4.5 w-4.5 text-brand-charcoal/60" />
+      {/* LIVE CONVERSATION STREAM */}
+      <div className="bg-brand-bg/60 border-2 border-brand-charcoal p-3.5 sm:p-4 max-h-[420px] min-h-[220px] overflow-y-auto space-y-3.5 mb-4">
+        <AnimatePresence initial={false}>
+          {messages.map((msg) => {
+            const isAssistant = msg.role === 'assistant';
+            return (
+              <motion.div
+                key={msg.id}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.2 }}
+                className={`flex items-start gap-2.5 ${
+                  isAssistant ? 'justify-start' : 'justify-end'
+                }`}
+              >
+                {isAssistant && (
+                  <div className="bg-brand-blue text-white border-2 border-brand-charcoal p-1.5 shrink-0 mt-0.5">
+                    <Sparkles className="h-3.5 w-3.5" />
                   </div>
-                  <input
-                    type="text"
-                    value={formData.career}
-                    onChange={(e) => setFormData(prev => ({ ...prev, career: e.target.value }))}
-                    className="block w-full border-2 border-brand-charcoal bg-white p-3.5 pl-10 text-xs font-mono font-bold text-brand-charcoal placeholder-brand-charcoal/40 focus:border-brand-blue focus:outline-none"
-                    placeholder="Ingeniería de Sistemas, Administración..."
-                    required
-                    autoFocus
-                  />
-                </div>
-                <p className="text-[9px] font-mono text-brand-charcoal/50 mt-1">Escribe tu carrera profesional para que la IA estructure las habilidades específicas de tu sector.</p>
-                {errors.career && <p className="text-red-500 font-mono text-[10px] font-bold mt-1.5">{errors.career}</p>}
-              </div>
+                )}
 
-              {/* Stage selector */}
-              <div>
-                <label className="block text-[10px] font-black font-mono text-brand-charcoal uppercase tracking-wider mb-3">Etapa o ciclo actual (Punto de partida)</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {stages.map((st) => (
-                    <button
-                      key={st.id}
-                      type="button"
-                      onClick={() => setFormData(prev => ({ ...prev, stage: st.id }))}
-                      className={`flex flex-col p-3 border-2 text-left transition-all duration-150 cursor-pointer relative overflow-hidden ${
-                        formData.stage === st.id
-                          ? 'border-brand-blue bg-brand-light-blue text-brand-charcoal shadow-[3px_3px_0px_rgba(51,49,51,1)]'
-                          : 'border-brand-charcoal/30 bg-white text-brand-charcoal/80 hover:border-brand-charcoal hover:text-brand-charcoal'
+                <div
+                  className={`max-w-[88%] sm:max-w-[82%] border-2 p-3.5 relative ${
+                    msg.isGuardrailIntervention
+                      ? 'bg-amber-50/90 border-amber-700 text-brand-charcoal shadow-[3px_3px_0px_rgba(180,83,9,1)]'
+                      : isAssistant
+                      ? 'bg-white border-brand-charcoal text-brand-charcoal shadow-[3px_3px_0px_rgba(51,49,51,1)]'
+                      : 'bg-brand-charcoal border-brand-charcoal text-white shadow-[3px_3px_0px_rgba(0,66,255,1)]'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                    <span
+                      className={`text-[9px] font-mono font-black uppercase ${
+                        msg.isGuardrailIntervention
+                          ? 'text-amber-800'
+                          : isAssistant
+                          ? 'text-brand-blue'
+                          : 'text-brand-light-blue'
                       }`}
                     >
-                      <CornerCuts size={8} color={formData.stage === st.id ? "text-brand-light-blue" : "text-white"} />
-                      <div className="flex items-center gap-2">
-                        <Briefcase className={`h-4 w-4 ${formData.stage === st.id ? 'text-brand-blue' : 'text-brand-charcoal/50'}`} />
-                        <span className="text-xs sm:text-sm font-black uppercase font-mono">{st.label}</span>
-                      </div>
-                      <span className="text-[10px] text-brand-charcoal/60 mt-1 leading-normal">{st.desc}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Conditional position input */}
-              {['practicante_pre', 'practicante_pro', 'junior'].includes(formData.stage) && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  transition={{ duration: 0.2 }}
-                  className="space-y-2 pt-2"
-                >
-                  <label className="block text-[10px] font-black font-mono text-brand-charcoal uppercase tracking-wider">
-                    ¿Cuál es tu puesto actual, anterior o al que deseas apuntar?
-                  </label>
-                  <div className="relative">
-                    <div className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none">
-                      <Briefcase className="h-4.5 w-4.5 text-brand-charcoal/60" />
-                    </div>
-                    <input
-                      type="text"
-                      value={formData.currentPosition || ''}
-                      onChange={(e) => setFormData(prev => ({ ...prev, currentPosition: e.target.value }))}
-                      className="block w-full border-2 border-brand-charcoal bg-white p-3.5 pl-10 text-xs font-mono font-bold text-brand-charcoal placeholder-brand-charcoal/40 focus:border-brand-blue focus:outline-none"
-                      placeholder="Ej. Practicante de FP&A, Analista Junior..."
-                      required
-                    />
-                  </div>
-                  <p className="text-[9px] font-mono text-brand-charcoal/50 mt-1">
-                    Ingresa tu puesto para mapear alternativas, transiciones de carrera y puestos siguientes.
-                  </p>
-                  {errors.currentPosition && <p className="text-red-500 font-mono text-[10px] font-bold mt-1.5">{errors.currentPosition}</p>}
-                </motion.div>
-              )}
-            </motion.div>
-          )}
-
-          {step === 3 && (
-            <motion.div
-              key="step3"
-              initial={{ opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -20 }}
-              transition={{ duration: 0.2 }}
-              className="space-y-5"
-            >
-              <p className="text-xs text-brand-charcoal/70 font-medium">
-                Selecciona la industria en la que deseas trabajar. La especialización, proyectos de CV, herramientas y requisitos del roadmap se adaptarán según el rubro.
-              </p>
-
-              {loadingIndustries ? (
-                <div className="space-y-4 py-4 text-center">
-                  <div className="flex justify-center items-center gap-3">
-                    <Sparkles className="h-5 w-5 text-brand-blue animate-spin" />
-                    <span className="text-xs font-black uppercase font-mono text-brand-charcoal">IA estructurando industrias para {formData.career}...</span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-4">
-                    {[1, 2, 3, 4].map((idx) => (
-                      <div key={idx} className="animate-pulse flex flex-col p-4 border-2 border-brand-charcoal bg-[#FFFFFF] space-y-2 relative">
-                        <CornerCuts size={8} color="text-brand-bg" />
-                        <div className="h-3.5 bg-brand-light-blue rounded w-2/3 border border-brand-charcoal/10" />
-                        <div className="h-2.5 bg-brand-light-blue rounded w-full border border-brand-charcoal/10" />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {industryFetchError && (
-                    <div className="bg-amber-500/10 border-2 border-brand-charcoal text-amber-800 text-xs p-3 font-mono font-bold">
-                      {industryFetchError}
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {industriesList.map((ind) => (
-                      <button
-                        key={ind.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedIndustryKey(ind.id);
-                          if (ind.id !== 'otra') {
-                            setErrors(prev => {
-                              const copy = { ...prev };
-                              delete copy.industry;
-                              return copy;
-                            });
-                          }
-                        }}
-                        className={`flex flex-col p-3 border-2 text-left transition-all duration-150 cursor-pointer relative overflow-hidden ${
-                          selectedIndustryKey === ind.id
-                            ? 'border-brand-blue bg-brand-light-blue text-brand-charcoal shadow-[3px_3px_0px_rgba(51,49,51,1)]'
-                            : 'border-brand-charcoal/30 bg-white text-brand-charcoal/80 hover:border-brand-charcoal hover:text-brand-charcoal'
+                      {msg.isGuardrailIntervention
+                        ? '🛡️ Guardrail Vocacional · Protección de Contexto'
+                        : isAssistant
+                        ? '🤖 Orientador IA · Agent Platform'
+                        : `🧑 ${anonymousAlias || 'Estudiante'} (${selectedGrado})`}
+                    </span>
+                    {msg.badge && (
+                      <span
+                        className={`text-[8px] font-mono font-bold uppercase px-1.5 py-0.5 border ${
+                          msg.isGuardrailIntervention
+                            ? 'bg-amber-100 text-amber-900 border-amber-700/50'
+                            : isAssistant
+                            ? 'bg-brand-light-blue text-brand-blue border-brand-blue/30'
+                            : 'bg-white/15 text-white border-white/30'
                         }`}
                       >
-                        <CornerCuts size={8} color={selectedIndustryKey === ind.id ? "text-brand-light-blue" : "text-white"} />
-                        <div className="flex items-center gap-2">
-                          <Building2 className={`h-4 w-4 ${selectedIndustryKey === ind.id ? 'text-brand-blue' : 'text-brand-charcoal/50'}`} />
-                          <span className="text-xs sm:text-sm font-black uppercase font-mono">{ind.label}</span>
-                        </div>
-                        <span className="text-[10px] text-brand-charcoal/60 mt-1 leading-normal">{ind.desc}</span>
-                      </button>
-                    ))}
+                        {msg.badge}
+                      </span>
+                    )}
                   </div>
 
-                  {selectedIndustryKey === 'otra' && (
-                    <motion.div
-                      initial={{ opacity: 0, y: -8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      className="mt-3"
+                  {/* Personalized LLM reaction to previous student turn */}
+                  {msg.reaction && (
+                    <p
+                      className={`text-xs font-medium leading-relaxed whitespace-pre-line ${
+                        msg.content
+                          ? 'text-brand-charcoal/85 mb-2 pb-2 border-b border-brand-charcoal/10'
+                          : 'text-brand-charcoal'
+                      }`}
                     >
-                      <label className="block text-[10px] font-black font-mono text-brand-charcoal uppercase tracking-wider mb-2">Escribe tu industria personalizada</label>
-                      <input
-                        type="text"
-                        value={customIndustryText}
-                        onChange={(e) => setCustomIndustryText(e.target.value)}
-                        className="block w-full border-2 border-brand-charcoal bg-white p-3.5 text-xs font-mono font-bold text-brand-charcoal placeholder-brand-charcoal/40 focus:border-brand-blue focus:outline-none"
-                        placeholder="Ej. Minería y Construcción, Sector Público..."
-                        required
-                        autoFocus
-                      />
-                      {errors.industry && <p className="text-red-500 font-mono text-[10px] font-bold mt-1.5">{errors.industry}</p>}
-                    </motion.div>
+                      {msg.reaction}
+                    </p>
                   )}
-                </>
-              )}
-            </motion.div>
-          )}
+
+                  {/* Main dynamic scenario/question or user answer */}
+                  {msg.content && (
+                    <p
+                      className={`text-xs sm:text-sm leading-snug ${
+                        isAssistant ? 'font-black text-brand-charcoal' : 'font-medium text-white'
+                      }`}
+                    >
+                      {msg.content}
+                    </p>
+                  )}
+
+                  {msg.insight && (
+                    <div className="mt-2 inline-flex items-center gap-1 bg-emerald-50 border border-emerald-600/30 px-2 py-0.5 text-[9px] font-mono font-bold text-emerald-800">
+                      ✓ Inferido por IA: {msg.insight}
+                    </div>
+                  )}
+                </div>
+
+                {!isAssistant && (
+                  <div className="bg-brand-charcoal text-white border-2 border-brand-charcoal p-1.5 shrink-0 mt-0.5">
+                    <User className="h-3.5 w-3.5" />
+                  </div>
+                )}
+              </motion.div>
+            );
+          })}
         </AnimatePresence>
+
+        {/* Typing indicator while waiting for Agent Platform LLM */}
+        {isLlmTyping && (
+          <motion.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="flex items-center gap-2.5"
+          >
+            <div className="bg-brand-blue text-white border-2 border-brand-charcoal p-1.5 shrink-0">
+              <Sparkles className="h-3.5 w-3.5 animate-spin" />
+            </div>
+            <div className="bg-white border-2 border-brand-charcoal px-3.5 py-2.5 text-xs font-mono font-bold text-brand-blue shadow-[2px_2px_0px_rgba(51,49,51,1)]">
+              {messages.length === 0
+                ? 'Conectando con Agent Platform para crear tu primer escenario...'
+                : 'El Orientador IA (Agent Platform) está pensando el siguiente escenario...'}
+            </div>
+          </motion.div>
+        )}
+
+        {/* Retry box if initial connection failed */}
+        {isInitError && !isLlmTyping && (
+          <div className="bg-red-50 border-2 border-red-600 p-4 text-center space-y-3">
+            <p className="text-xs font-mono font-bold text-red-700">
+              ⚠️ {errorMsg || 'No se pudo iniciar el chat con Agent Platform.'}
+            </p>
+            <button
+              type="button"
+              onClick={startDynamicInterview}
+              className="brutalist-button brutalist-button-primary text-xs py-2 px-4 font-mono font-black uppercase inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Reintentar conexión con Agent Platform
+            </button>
+          </div>
+        )}
+
+        {/* Retry box if final 3-path recommendation failed after 20 messages */}
+        {recommendErrorMsg && lastCompletedPayload && (
+          <div className="bg-red-50 border-2 border-red-600 p-4 text-center space-y-3">
+            <p className="text-xs font-mono font-bold text-red-700">
+              ⚠️ {recommendErrorMsg}
+            </p>
+            <button
+              type="button"
+              onClick={() => generateVocationalRecommendations(lastCompletedPayload)}
+              className="brutalist-button brutalist-button-primary text-xs py-2.5 px-5 font-mono font-black uppercase inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Reintentar generación de mis 3 Caminos con Agent Platform
+            </button>
+          </div>
+        )}
+
+        <div ref={chatEndRef} />
       </div>
 
-      {/* Footer Navigation */}
-      <div className="mt-8 pt-4 border-t-2 border-brand-charcoal flex justify-between items-center">
+      {/* PRIMARY CHAT INPUT BOX */}
+      <div className="bg-brand-bg border-2 border-brand-charcoal p-3">
+        <label className="block text-[10px] font-black font-mono uppercase text-brand-charcoal/80 mb-1.5">
+          💬 Responde con tus propias palabras (Mensaje {studentTurnNumber * 2} de {TOTAL_EXCHANGE_MESSAGES}):
+        </label>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="text"
+            disabled={isLlmTyping || isInitError || Boolean(lastCompletedPayload)}
+            value={chatInput}
+            onChange={(e) => {
+              setErrorMsg(null);
+              setChatInput(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleSendTurn();
+              }
+            }}
+            placeholder="Escribe aquí tu respuesta y presiona Enter..."
+            className="flex-1 border-2 border-brand-charcoal bg-white px-3.5 py-2.5 text-xs font-mono font-bold text-brand-charcoal focus:border-brand-blue focus:outline-none disabled:opacity-50"
+          />
+          <button
+            type="button"
+            disabled={isLlmTyping || isInitError || Boolean(lastCompletedPayload)}
+            onClick={handleSendTurn}
+            className="brutalist-button brutalist-button-primary text-xs py-2.5 px-5 font-mono font-black uppercase flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <CornerCuts size={6} color="text-brand-blue" />
+            <Send className="h-3.5 w-3.5" />
+            {studentTurnNumber === TOTAL_STUDENT_TURNS
+              ? 'Enviar (20/20) y Ver mis 3 Caminos'
+              : 'Enviar'}
+          </button>
+        </div>
+      </div>
+
+      {errorMsg && !isInitError && (
+        <p className="mt-3 text-red-600 font-mono text-xs font-bold bg-red-50 border-2 border-red-600 p-2.5">
+          ⚠️ {errorMsg}
+        </p>
+      )}
+
+      {/* Footer Actions */}
+      <div className="mt-5 pt-3.5 border-t-2 border-brand-charcoal/20 flex justify-between items-center">
         <button
           type="button"
-          onClick={handleBack}
-          className="brutalist-button brutalist-button-secondary text-xs py-2 px-4 flex items-center gap-1.5 uppercase"
+          onClick={onCancel}
+          className="brutalist-button brutalist-button-secondary text-xs py-2 px-3.5 flex items-center gap-1.5 uppercase"
         >
           <CornerCuts size={6} color="text-white" />
           <ArrowLeft className="h-3.5 w-3.5" />
-          Atrás
+          Cerrar
         </button>
 
-        <button
-          type="button"
-          onClick={handleNext}
-          className="brutalist-button brutalist-button-primary text-xs py-2.5 px-5 flex items-center gap-1.5 uppercase"
-        >
-          <CornerCuts size={6} color="text-brand-blue" />
-          {step === 3 ? 'Generar Roadmap' : 'Siguiente'}
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
+        {(studentTurnNumber > 1 || messages.length > 1) && (
+          <button
+            type="button"
+            disabled={isLlmTyping || isGeneratingFinal}
+            onClick={startDynamicInterview}
+            className="text-[10px] font-mono font-black uppercase text-brand-charcoal/70 hover:text-brand-blue flex items-center gap-1 cursor-pointer disabled:opacity-50"
+          >
+            <RotateCcw className="h-3 w-3" /> Nueva conversación
+          </button>
+        )}
       </div>
     </div>
   );

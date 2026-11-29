@@ -29,11 +29,12 @@ import {
   Move,
   Check
 } from 'lucide-react';
-import { OnboardingData } from '../types';
+import { OnboardingData, RecommendedCareerPath } from '../types';
 import { generateDynamicGraph, GraphNode, CareerTemplate } from '../data';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import CornerCuts from './CornerCuts';
+import VocationalDecisionTable from './VocationalDecisionTable';
 
 interface RoadmapViewProps {
   onboardingData: OnboardingData;
@@ -127,7 +128,8 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
         }
       } catch (err: any) {
         console.error('Error fetching custom roadmap:', err);
-        setRoadmapError(err.message || 'No pudimos construir el mapa personalizado con IA debido a las limitaciones de red del entorno de previsualización. Usando plantilla de respaldo.');
+        // Do not block the UI if AI endpoint is unreachable; use the built-in dynamic fallback graph
+        setCustomTemplate(null);
       } finally {
         setLoadingRoadmap(false);
       }
@@ -456,12 +458,24 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
     return false;
   };
 
+  const handleSelectVocationalPath = (path: RecommendedCareerPath) => {
+    if (path.nombre !== currentCareer) {
+      setCurrentCareer(path.nombre);
+    }
+  };
+
   if (loadingRoadmap) {
     return (
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-12">
-        <div className="min-h-[50vh] flex flex-col items-center justify-center py-16 px-4 sm:px-6 lg:px-8 text-center bg-white border-2 border-brand-charcoal shadow-[6px_6px_0px_rgba(51,49,51,1)] max-w-3xl mx-auto my-4 relative overflow-hidden">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
+        <VocationalDecisionTable
+          onboardingData={onboardingData}
+          activeCareerName={currentCareer}
+          onSelectCareerForRoadmap={handleSelectVocationalPath}
+          onReset={onReset}
+        />
+        <div className="min-h-[40vh] flex flex-col items-center justify-center py-14 px-4 sm:px-6 lg:px-8 text-center bg-white border-2 border-brand-charcoal shadow-[6px_6px_0px_rgba(51,49,51,1)] max-w-3xl mx-auto my-4 relative overflow-hidden">
           <CornerCuts size={16} color="text-brand-bg" />
-          <div className="relative mb-8">
+          <div className="relative mb-6">
             <div className="relative bg-brand-light-blue p-5 border-2 border-brand-charcoal shadow-[3px_3px_0px_rgba(51,49,51,1)]">
               <CornerCuts size={8} color="text-white" />
               <Sparkles className="h-9 w-9 text-brand-blue animate-spin" style={{ animationDuration: '3s' }} />
@@ -469,66 +483,12 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
           </div>
 
           <h3 className="text-xl sm:text-2xl font-black uppercase tracking-tight text-brand-charcoal">
-            Estructurando tu Roadmap con IA
+            Estructurando Puestos Laborales y Mapa de: {currentCareer}
           </h3>
           
           <p className="text-brand-charcoal/70 text-xs sm:text-sm max-w-md mt-2 leading-relaxed font-medium">
-            Diseñando un mapa interactivo personalizado adaptado específicamente para tu carrera e industria de enfoque.
+            Mapeando los puestos reales (Practicante, Junior y Especialista), herramientas y proyectos prácticos para esta opción.
           </p>
-
-          <div className="w-full max-w-sm mt-8 space-y-3 text-left">
-            <div className="flex items-center gap-3 bg-brand-bg p-3.5 border-2 border-brand-charcoal">
-              <div className="h-2 w-2 rounded-full bg-brand-blue animate-ping" />
-              <span className="text-xs font-bold text-brand-charcoal font-mono uppercase">
-                Industria: <span className="text-brand-blue">{onboardingData.industry}</span>
-              </span>
-            </div>
-
-            <div className="flex items-center gap-3 bg-[#FFFFFF] p-3.5 border-2 border-brand-charcoal">
-              <div className="h-2 w-2 rounded-full bg-indigo-500 animate-pulse" />
-              <span className="text-xs text-brand-charcoal/70 font-mono uppercase font-bold">
-                Mapeando requisitos y habilidades técnicas
-              </span>
-            </div>
-          </div>
-
-          <div className="w-full max-w-xs bg-white border-2 border-brand-charcoal h-3 rounded-none mt-10 overflow-hidden relative">
-            <div className="bg-brand-blue h-full w-2/3 animate-pulse border-r border-brand-charcoal" />
-          </div>
-          
-          <span className="text-[9px] font-mono font-bold text-brand-charcoal/50 mt-4 uppercase tracking-wider">
-            Gemini 3.5 Flash · Copiloto de Orientación Profesional
-          </span>
-        </div>
-      </div>
-    );
-  }
-
-  if (roadmapError) {
-    return (
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-12">
-        <div className="min-h-[40vh] flex flex-col items-center justify-center py-12 px-6 text-center bg-white border-2 border-brand-charcoal shadow-[6px_6px_0px_rgba(51,49,51,1)] max-w-2xl mx-auto my-4 relative overflow-hidden">
-          <CornerCuts size={16} color="text-red-50" />
-          <div className="relative mb-6">
-            <div className="bg-red-50 p-4 border-2 border-brand-charcoal shadow-[3px_3px_0px_rgba(51,49,51,1)]">
-              <CornerCuts size={8} color="text-white" />
-              <span className="text-3xl">⚠️</span>
-            </div>
-          </div>
-          <h3 className="text-xl sm:text-2xl font-black uppercase tracking-tight text-red-600">
-            Error de Generación AI
-          </h3>
-          <p className="text-brand-charcoal/80 text-sm mt-3 leading-relaxed font-semibold max-w-md">
-            {roadmapError}
-          </p>
-          <button
-            onClick={onReset}
-            className="brutalist-button brutalist-button-primary mt-8 py-2.5 px-6 font-bold flex items-center justify-center gap-2"
-          >
-            <CornerCuts size={6} color="text-brand-blue" />
-            <RotateCcw className="h-4 w-4" />
-            Volver a intentar
-          </button>
         </div>
       </div>
     );
@@ -536,6 +496,13 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
 
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-4">
+      {/* 0. VOCATIONAL DECISION TABLE ("MESA DE DECISIÓN" LADO A LADO + CHATBOT IA) */}
+      <VocationalDecisionTable
+        onboardingData={onboardingData}
+        activeCareerName={currentCareer}
+        onSelectCareerForRoadmap={handleSelectVocationalPath}
+        onReset={onReset}
+      />
       
       {/* 1. TOP HEADER & METRIC SUMMARY */}
       <div className="mb-6 border-b-2 border-brand-charcoal/10 pb-5">

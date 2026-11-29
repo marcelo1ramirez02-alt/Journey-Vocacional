@@ -9,10 +9,10 @@ import ValueProps from './components/ValueProps';
 import BetaForm from './components/BetaForm';
 import Footer from './components/Footer';
 import CornerCuts from './components/CornerCuts';
-import { OnboardingData, BetaUserLead } from './types';
-import { Sparkles, Compass, Map, UserCheck } from 'lucide-react';
+import { OnboardingData } from './types';
+import { Sparkles } from 'lucide-react';
 import LocomotiveScroll from 'locomotive-scroll';
-import { supabase, isConfigured } from './lib/supabaseClient';
+import { saveVocationalSessionToSupabase } from './lib/supabaseClient';
 
 export default function App() {
   const [onboardingCompleted, setOnboardingCompleted] = useState<boolean>(false);
@@ -48,13 +48,15 @@ export default function App() {
       }
     }
     
-    // Check if user already completed onboarding previously to keep state
+    // Check if user already completed vocational orientation previously to keep state
     const savedProfile = localStorage.getItem('journey_user_profile');
     if (savedProfile) {
       try {
         const profile = JSON.parse(savedProfile);
-        setOnboardingData(profile);
-        setOnboardingCompleted(true);
+        if (profile && Array.isArray(profile.recommendedPaths) && profile.recommendedPaths.length > 0) {
+          setOnboardingData(profile);
+          setOnboardingCompleted(true);
+        }
       } catch (e) {
         console.error(e);
       }
@@ -67,7 +69,6 @@ export default function App() {
 
   const handleStartOnboarding = () => {
     setOnboardingActive(true);
-    // Smooth scroll down to form container
     const element = document.getElementById('onboarding-anchor');
     if (element) {
       element.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -85,52 +86,12 @@ export default function App() {
     setOnboardingActive(false);
     localStorage.setItem('journey_user_profile', JSON.stringify(data));
     
-    // Save to Supabase if configured
-    if (isConfigured) {
-      (async () => {
-        try {
-          const { error } = await supabase.from('onboardings').insert([
-            {
-              email: data.email,
-              full_name: data.fullName,
-              career: data.career,
-              current_position: data.currentPosition || null
-            }
-          ]);
-          if (error) {
-            console.error('Error saving onboarding data to Supabase:', error);
-          } else {
-            console.log('Onboarding data stored successfully in Supabase.');
-          }
-        } catch (err) {
-          console.error('Failed to insert lead into Supabase:', err);
-        }
-      })();
-    }
+    // Save anonymous vocational session to Supabase (`vocational_sessions`)
+    saveVocationalSessionToSupabase(data);
 
-    // Save onboarding user as a beta lead too if they aren't already
-    const savedLeadsRaw = localStorage.getItem('journey_beta_leads');
-    let leads: BetaUserLead[] = [];
-    if (savedLeadsRaw) {
-      try {
-        leads = JSON.parse(savedLeadsRaw);
-      } catch (e) {}
-    }
-    
-    const exists = leads.some(l => l.email.toLowerCase() === data.email.toLowerCase());
-    if (!exists) {
-      const newLead: BetaUserLead = {
-        fullName: data.fullName,
-        email: data.email,
-        career: data.career,
-        registeredAt: new Date().toISOString()
-      };
-      leads.push(newLead);
-      localStorage.setItem('journey_beta_leads', JSON.stringify(leads));
-      setRegisteredCount(148 + leads.length);
-    }
+    setRegisteredCount((prev) => prev + 1);
 
-    // Smooth scroll to top to see their roadmap immediately
+    // Smooth scroll to top to see their 3 Recommended Paths ("Mesa de Decisión") + Roadmap immediately
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -142,23 +103,6 @@ export default function App() {
     setTimeout(() => {
       document.getElementById('onboarding-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }, 100);
-  };
-
-  const handleJoinBetaSuccess = (newLead: BetaUserLead) => {
-    const savedLeadsRaw = localStorage.getItem('journey_beta_leads');
-    let leads: BetaUserLead[] = [];
-    if (savedLeadsRaw) {
-      try {
-        leads = JSON.parse(savedLeadsRaw);
-      } catch (e) {}
-    }
-
-    const exists = leads.some(l => l.email.toLowerCase() === newLead.email.toLowerCase());
-    if (!exists) {
-      leads.push(newLead);
-      localStorage.setItem('journey_beta_leads', JSON.stringify(leads));
-      setRegisteredCount(148 + leads.length);
-    }
   };
 
   const handleScrollToSection = (id: string) => {
@@ -191,21 +135,21 @@ export default function App() {
               onExploreCaminos={() => handleScrollToSection('comparador')}
             />
 
-            {/* Onboarding Wizard Portal */}
+            {/* Conversational Vocational Orientator Wizard Portal */}
             <div id="onboarding-anchor" className="scroll-mt-20 py-8 px-4 max-w-7xl mx-auto">
               {onboardingActive && (
                 <div className="py-8">
-                  <div className="text-center max-w-2xl mx-auto mb-8 bg-white border-2 border-brand-charcoal p-6 sm:p-8 shadow-[6px_6px_0px_rgba(51,49,51,1)] relative overflow-hidden">
+                  <div className="text-center max-w-3xl mx-auto mb-8 bg-white border-2 border-brand-charcoal p-6 sm:p-8 shadow-[6px_6px_0px_rgba(51,49,51,1)] relative overflow-hidden">
                     <CornerCuts size={12} color="text-brand-bg" />
                     <span className="text-[10px] font-black uppercase tracking-widest text-brand-blue bg-brand-light-blue border border-brand-blue/30 px-3 py-1 inline-flex items-center gap-1.5 font-mono">
                       <Sparkles className="h-3.5 w-3.5 text-brand-blue animate-spin" style={{ animationDuration: '3s' }} />
-                      [ CONFIGURADOR INTELIGENTE ]
+                      [ ORIENTADOR VOCACIONAL ]
                     </span>
                     <h2 className="text-xl sm:text-2xl font-black uppercase text-brand-charcoal mt-3">
-                      Estás a un paso de estructurar tu futuro
+                      Conversa en vivo con el Orientador IA para descubrir tu camino
                     </h2>
                     <p className="text-brand-charcoal/70 text-xs sm:text-sm mt-2 font-medium">
-                      Ingresa tus datos básicos para poder guardar tu progreso y personalizar las métricas del árbol de carrera.
+                      Identificamos tus fortalezas e intereses y te mostramos tus caminos recomendados en una <strong>Mesa de Decisión lado a lado</strong> con costos, requisitos y puestos laborales reales.
                     </p>
                   </div>
 
@@ -218,8 +162,8 @@ export default function App() {
             </div>
           </>
         ) : (
-          /* Roadmap Interactive Visualization View */
-          <div className="pt-20 scroll-mt-20">
+          /* Decision Table ("Mesa de Decisión") + Interactive Career & Job Positions Roadmap View */
+          <div className="pt-10 scroll-mt-20">
             <RoadmapView 
               onboardingData={onboardingData!} 
               onReset={handleResetProfile}
@@ -227,13 +171,13 @@ export default function App() {
           </div>
         )}
 
-        {/* Section 4: Tarjetas comparativas */}
-        <ComparisonCards />
+        {/* Section 4: Catálogo Oficial de 40 Carreras y Programas Técnicos */}
+        <ComparisonCards onSelectCareerForOnboarding={handleStartOnboarding} />
 
-        {/* Section 5: Propuesta de valor */}
+        {/* Section 5: Propuesta de valor vocacional */}
         <ValueProps />
 
-        {/* Section 6: Sección de validación CTA */}
+        {/* Section 6: Sección de validación CTA para estudiantes y familias */}
         <BetaForm 
           onGenerateRoadmap={handleStartOnboarding} 
           registeredCount={registeredCount}

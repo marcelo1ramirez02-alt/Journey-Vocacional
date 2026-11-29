@@ -1,5 +1,5 @@
 import React from 'react';
-import { Compass, Users } from 'lucide-react';
+import { Users } from 'lucide-react';
 import JourneyLogo from './JourneyLogo';
 import CornerCuts from './CornerCuts';
 
@@ -27,7 +27,7 @@ export default function Navbar({ onStartOnboarding, onScrollToSection, registere
               Journey
             </span>
             <span className="ml-2 text-[9px] font-bold font-mono bg-brand-blue text-white px-2 py-0.5 border border-brand-charcoal">
-              BETA
+              VOCACIONAL
             </span>
           </div>
         </div>
@@ -44,19 +44,19 @@ export default function Navbar({ onStartOnboarding, onScrollToSection, registere
             onClick={() => onScrollToSection('propuesta')} 
             className="text-xs font-bold font-mono uppercase text-brand-charcoal/70 hover:text-brand-blue transition-colors cursor-pointer"
           >
-            [ ¿Por qué Journey? ]
+            [ ¿Cómo Orienta? ]
           </button>
           <button 
             onClick={() => onScrollToSection('comparador')} 
             className="text-xs font-bold font-mono uppercase text-brand-charcoal/70 hover:text-brand-blue transition-colors cursor-pointer"
           >
-            [ Comparar Áreas ]
+            [ Carreras a escoger ]
           </button>
           <button 
             onClick={() => onScrollToSection('beta-cta')} 
             className="text-xs font-bold font-mono uppercase text-brand-charcoal/70 hover:text-brand-blue transition-colors cursor-pointer"
           >
-            [ Comunidad ]
+            [ Para Familias ]
           </button>
         </nav>
 
@@ -65,7 +65,7 @@ export default function Navbar({ onStartOnboarding, onScrollToSection, registere
           <div className="hidden sm:flex items-center gap-1.5 bg-[#FFFFFF] border-2 border-brand-charcoal px-3 py-1 text-xs text-brand-charcoal font-mono font-bold">
             <Users className="h-3.5 w-3.5 text-brand-blue" />
             <span>
-              <strong className="text-brand-blue">{registeredCount}</strong> unidos
+              <strong className="text-brand-blue">{registeredCount}</strong> guiados
             </span>
           </div>
           
@@ -74,7 +74,7 @@ export default function Navbar({ onStartOnboarding, onScrollToSection, registere
             className="relative px-4 py-2 text-xs font-black font-mono uppercase text-white bg-brand-blue hover:bg-brand-blue/95 border-2 border-brand-charcoal shadow-[2px_2px_0px_rgba(51,49,51,1)] hover:shadow-[4px_4px_0px_rgba(51,49,51,1)] transition-all active:translate-x-[2px] active:translate-y-[2px] active:shadow-[0px_0px_0px_rgba(51,49,51,1)] overflow-hidden cursor-pointer"
           >
             <CornerCuts color="text-brand-bg" size={6} />
-            Generar Roadmap
+            Descubrir mi Camino
           </button>
         </div>
 

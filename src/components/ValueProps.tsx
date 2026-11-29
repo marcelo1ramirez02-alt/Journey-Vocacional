@@ -1,33 +1,33 @@
 import React from 'react';
-import { Eye, Scale, Cpu, ShieldCheck, MapPin, Target, Sparkles, TrendingUp, Layers } from 'lucide-react';
+import { Scale, Cpu, ShieldCheck, Sparkles, TrendingUp, Layers, MessageSquare } from 'lucide-react';
 import CornerCuts from './CornerCuts';
 
 export default function ValueProps() {
   const props = [
     {
-      icon: <Layers className="h-6 w-6 text-brand-blue" />,
-      title: "Explora Áreas Reales",
-      desc: "Descubre qué ramas de especialización existen dentro de tu carrera que a veces no enseñan en la universidad, desde Growth Marketing hasta SCM en planta."
+      icon: <MessageSquare className="h-6 w-6 text-brand-blue" />,
+      title: "Descubre tu Vocación",
+      desc: "Sin preguntas aburridas ni tecnicismos complicados. Identificamos tus intereses y talentos reales a través de una conversación cercana sobre lo que te gusta hacer en tu día a día."
     },
     {
       icon: <Scale className="h-6 w-6 text-brand-blue" />,
-      title: "Compara Caminos",
-      desc: "Compara métricas objetivas de demanda, uso de datos, creatividad y contacto social para tomar una decisión informada y alineada con tu personalidad."
+      title: "Mesa de Decisión Lado a Lado",
+      desc: "Recibe al menos 3 caminos posibles (carreras universitarias de 5-7 años y programas técnicos de 3 años) explicados en lenguaje simple para ti y tu familia."
     },
     {
       icon: <ShieldCheck className="h-6 w-6 text-brand-blue" />,
-      title: "Identifica Habilidades",
-      desc: "Entiende exactamente qué herramientas técnicas (Excel, Power BI, SQL, Scrum) solicita el mercado real de reclutamiento laboral hoy en día."
+      title: "Realidad Familiar y Costos",
+      desc: "Cruzamos tus intereses con el presupuesto mensual de casa, mostrándote opciones desde S/ 0 (públicas/becas) hasta institutos y universidades con alta salida laboral."
     },
     {
       icon: <TrendingUp className="h-6 w-6 text-brand-blue" />,
-      title: "Visualiza el Crecimiento",
-      desc: "Observa los salarios estimados y los años de experiencia requeridos desde tus primeras prácticas pre-profesionales hasta un puesto de Gerencia."
+      title: "Consulta Puestos Reales",
+      desc: "Pregúntale al chatbot cuál es la diferencia entre una carrera de 5 años y una técnica de 3 años, o qué puestos laborales existen exactamente según lo que te gusta."
     },
     {
       icon: <Cpu className="h-6 w-6 text-brand-blue" />,
-      title: "Roadmap Dinámico",
-      desc: "Genera al instante un roadmap estructurado según tu etapa académica actual (estudiante, egresado, junior) y objetivos específicos del año."
+      title: "Árbol de Futuro Journey",
+      desc: "Al elegir cualquiera de tus 3 caminos recomendados, explora en vivo el mapa interactivo con las herramientas, prácticas y puestos a los que podrás llegar."
     }
   ];
 
@@ -43,13 +43,13 @@ export default function ValueProps() {
         <div className="lg:text-center max-w-3xl mx-auto mb-16">
           <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-brand-charcoal bg-[#FFFFFF] border-2 border-brand-charcoal px-3 py-1 shadow-[2px_2px_0px_rgba(51,49,51,1)] inline-flex items-center gap-1.5">
             <Sparkles className="h-3 w-3 text-brand-blue" />
-            <span>[ EL ENFOQUE JOURNEY ]</span>
+            <span>[ ADIÓS A LOS TEST VOCACIONALES GENÉRICOS ]</span>
           </span>
           <h2 className="text-3xl font-black uppercase text-brand-charcoal tracking-tight sm:text-4xl mt-4">
-            no es un catálogo de cursos. es tu brújula profesional.
+            la herramienta te orienta con datos reales. la decisión siempre es tuya.
           </h2>
           <p className="mt-3 text-brand-charcoal/80 text-xs sm:text-sm leading-relaxed font-medium">
-            Las universidades te dan la teoría, y las plataformas de internet te venden cursos aislados. Journey integra todo en una ruta visual dinámica que te ayuda a construir un perfil de alto impacto.
+            Muchos jóvenes de 4.° y 5.° de secundaria abandonan en el primer año porque eligieron a ciegas o por presión. Journey conecta tus intereses, tus cursos del cole y la economía familiar con 40 carreras y programas técnicos almacenados en Supabase.
           </p>
         </div>
 
@@ -61,19 +61,19 @@ export default function ValueProps() {
             <CornerCuts size={16} color="text-brand-bg" />
             <div>
               <span className="font-mono text-[10px] font-bold uppercase tracking-wider bg-white text-brand-charcoal border border-brand-charcoal px-2 py-0.5 inline-block">
-                DIFERENCIADOR CLAVE
+                PARA EL JOVEN Y SU FAMILIA
               </span>
               <h3 className="text-2xl font-black uppercase mt-4 leading-[1.1] font-sans">
-                Orientación laboral basada en el mercado real
+                Entiende por qué cada camino encaja contigo
               </h3>
               <p className="text-xs text-brand-light-blue mt-4 leading-relaxed font-medium">
-                Mapeamos salarios, subáreas y puestos basándonos en convocatorias reales de reclutamiento corporativo. Evitamos el "ruido de cursos" y te damos el destino exacto junto con el vehículo necesario para llegar.
+                No te damos un resultado frío. Te explicamos por qué cada carrera o programa técnico aprovecha tus fortalezas escolares, cuánto dura, qué requisitos pide y cómo encaja con la tranquilidad económica de tu hogar.
               </p>
             </div>
             <div className="mt-8 flex items-center gap-3 pt-4 border-t border-white/20">
-              <span className="text-3xl font-black font-mono">100%</span>
+              <span className="text-3xl font-black font-mono">40</span>
               <span className="text-[9px] font-mono font-bold uppercase text-brand-light-blue/80 leading-snug">
-                Personalizado por tu perfil e interés académico
+                Carreras universitarias y programas técnicos comparados en tiempo real
               </span>
             </div>
           </div>

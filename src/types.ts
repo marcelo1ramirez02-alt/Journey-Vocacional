@@ -1,12 +1,75 @@
+export interface VocationalCareer {
+  id: string;
+  nombre: string;
+  tipo: 'Carrera universitaria' | 'Programa técnico' | string;
+  area: string;
+  duracion_anios: number;
+  pension_mensual_min_soles_ref: number;
+  pension_mensual_max_soles_ref: number;
+  requisitos: string;
+  cursos_relacionados: string;
+  intereses_afines: string;
+  salidas_laborales: string;
+}
+
+export interface VocationalStudentProfile {
+  id: string;
+  alias: string;
+  edad: number;
+  grado: string;
+  ciudad: string;
+  intereses: string;
+  fortalezas: string;
+  notas: Record<string, string>;
+  presupuesto_mensual_soles: number;
+  preferencia: string;
+  preocupacion: string;
+}
+
+export interface RecommendedCareerPath {
+  careerId: string;
+  nombre: string;
+  tipo: string;
+  area: string;
+  duracion_anios: number;
+  pension_mensual_min_soles_ref: number;
+  pension_mensual_max_soles_ref: number;
+  requisitos: string;
+  cursos_relacionados: string;
+  intereses_afines: string;
+  salidas_laborales: string;
+  affinityScore: number; // e.g., 95
+  badgeLabel: string; // e.g., "Camino 1 · Ruta Rápida y Práctica (3 años)"
+  whyItFitsStudent: string; // Simple language explanation for a 16-year-old
+  familyPeaceOfMind: string; // Budget & concern explanation for the parents/family
+  suggestedJobRoles: string[]; // Concrete entry job positions aligned with their tastes
+}
+
 export interface OnboardingData {
-  fullName: string;
-  email: string;
-  career: string;
+  fullName: string; // Anonymized alias (e.g., "Estudiante Anónimo · 5.° Sec" or "Perfil P01")
+  email: string; // Not used for PII anymore, kept optional/placeholder for compatibility
+  career: string; // Active selected career from the 3 recommended paths
   stage: string; // 'estudiante' | 'egresado' | 'practicante' | 'junior'
   areaOfInterest: string;
   objective: string;
   industry?: string;
   currentPosition?: string;
+  // Vocational extension fields
+  profileId?: string;
+  edad?: number;
+  grado?: string;
+  ciudad?: string;
+  intereses?: string;
+  fortalezas?: string;
+  estiloTrabajo?: string;
+  cursosFuertes?: string;
+  cursosOActividadesAEvitar?: string;
+  presupuestoMensualSoles?: number;
+  preferencia?: string;
+  preocupacion?: string;
+  counselorGreeting?: string;
+  recommendedPaths?: RecommendedCareerPath[];
+  situationAnswers?: Array<{ situationId: number; question: string; answer: string }>;
 }
 
 export type StageType = 'Estudiante' | 'Egresado' | 'Practicante' | 'Junior';

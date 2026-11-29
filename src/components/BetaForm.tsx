@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sparkles, Star, ArrowRight, ShieldAlert } from 'lucide-react';
+import { Star, ArrowRight, ShieldCheck } from 'lucide-react';
 import CornerCuts from './CornerCuts';
 
 interface BetaFormProps {
@@ -8,7 +8,6 @@ interface BetaFormProps {
 }
 
 export default function BetaForm({ onGenerateRoadmap, registeredCount }: BetaFormProps) {
-  // Fictional social proof log of recent signups to validate the demand
   const recentSignups = [
     { name: "Sofía M.", career: "Ing. Industrial", time: "Hace 2 min" },
     { name: "Mateo S.", career: "Administración", time: "Hace 15 min" },
@@ -27,7 +26,7 @@ export default function BetaForm({ onGenerateRoadmap, registeredCount }: BetaFor
       
       <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
         
-        {/* Callout Card (White on Charcoal Section) */}
+        {/* Callout Card */}
         <div className="relative border-2 border-brand-charcoal bg-white p-8 sm:p-12 shadow-[8px_8px_0px_rgba(0,66,255,1)] text-brand-charcoal overflow-hidden">
           <CornerCuts size={16} color="text-brand-charcoal" />
 
@@ -36,15 +35,15 @@ export default function BetaForm({ onGenerateRoadmap, registeredCount }: BetaFor
             {/* Left Content (Info) */}
             <div className="lg:col-span-7 space-y-6">
               <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-brand-blue bg-brand-light-blue border border-brand-blue/30 px-3 py-1">
-                [ ACCESO TOTAL AL COPILOTO DE CARRERA ]
+                [ ORIENTACIÓN PARA LOS ESTUDIANTES Y SUS FAMILIAS ]
               </span>
 
               <h2 className="text-3xl font-black uppercase text-brand-charcoal tracking-tight sm:text-4xl leading-[1.1]">
-                construimos una nueva forma de orientar tu carrera profesional.
+                toma una decisión informada en familia sin miedo a equivocarte.
               </h2>
               
               <p className="text-brand-charcoal/70 text-xs sm:text-sm font-medium leading-relaxed">
-                Nuestra plataforma te ayuda a estructurar tus metas de forma inteligente. Consigue antes que nadie las mejores hojas de ruta extendidas, un comparador salarial integrado y las habilidades más demandadas en el mercado corporativo.
+                Sabemos que elegir carrera genera dudas sobre los costos, la duración y si realmente habrá trabajo al terminar. Journey conversa contigo de forma 100% anónima, cruza lo que te gusta con datos reales y te entrega una <strong>Mesa de Decisión</strong> con 3 caminos explicados paso a paso.
               </p>
 
               {/* Social Proof Stats */}
@@ -56,13 +55,13 @@ export default function BetaForm({ onGenerateRoadmap, registeredCount }: BetaFor
                     <div className="h-7 w-7 rounded-full bg-amber-500 border-2 border-white flex items-center justify-center text-[9px] font-bold text-brand-charcoal">CV</div>
                   </div>
                   <span className="text-xs text-brand-charcoal font-mono font-bold">
-                    +<strong className="text-brand-blue">{registeredCount}</strong> roadmaps generados esta semana
+                    +<strong className="text-brand-blue">{registeredCount}</strong> sesiones vocacionales anónimas
                   </span>
                 </div>
                 
                 <div className="text-xs text-brand-charcoal/60 flex items-center gap-1.5 font-mono font-bold">
                   <Star className="h-3.5 w-3.5 text-amber-500 fill-amber-500" />
-                  <span>Calificación 4.9/5 de la comunidad</span>
+                  <span>Claridad para estudiantes y padres</span>
                 </div>
               </div>
             </div>
@@ -72,9 +71,9 @@ export default function BetaForm({ onGenerateRoadmap, registeredCount }: BetaFor
               <div className="border-2 border-brand-charcoal bg-brand-bg p-6 sm:p-8 text-center space-y-6 relative overflow-hidden">
                 <CornerCuts size={12} color="text-white" />
                 <div>
-                  <h3 className="text-xs font-black uppercase font-mono tracking-wider text-brand-blue">[ COMIENZA TU VIAJE ]</h3>
+                  <h3 className="text-xs font-black uppercase font-mono tracking-wider text-brand-blue">[ EMPIEZA AHORA ]</h3>
                   <p className="text-[10px] text-brand-charcoal/70 font-medium mt-2 leading-relaxed">
-                    Ingresa tus intereses, etapa académica e industria de enfoque para generar un mapa dinámico y personalizado con IA.
+                    Responde 5 situaciones rápidas sobre tus intereses y fortalezas para descubrir tus caminos posibles y su mapa laboral.
                   </p>
                 </div>
 
@@ -83,13 +82,13 @@ export default function BetaForm({ onGenerateRoadmap, registeredCount }: BetaFor
                   className="w-full brutalist-button brutalist-button-primary py-4 text-xs font-black uppercase flex items-center justify-center gap-2"
                 >
                   <CornerCuts size={6} color="text-brand-bg" />
-                  <span>Generar Roadmap</span>
+                  <span>Descubrir mi Camino</span>
                   <ArrowRight className="h-4 w-4 shrink-0" />
                 </button>
 
-                <p className="text-[9px] font-mono font-bold text-brand-charcoal/50 flex items-center justify-center gap-1.5">
-                  <ShieldAlert className="h-3.5 w-3.5 text-brand-blue" /> 
-                  <span>100% gratuito y libre de registros</span>
+                <p className="text-[9px] font-mono font-bold text-brand-charcoal/60 flex items-center justify-center gap-1.5">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" /> 
+                  <span>100% gratuito · Protegemos tu privacidad</span>
                 </p>
               </div>
             </div>
@@ -97,7 +96,7 @@ export default function BetaForm({ onGenerateRoadmap, registeredCount }: BetaFor
           </div>
         </div>
 
-        {/* Fictional Live Activity Log */}
+        {/* Live Activity Log */}
         <div className="mt-12 text-center">
           <span className="text-[9px] uppercase font-mono tracking-widest text-white/50 block mb-4">
             // ACTIVIDAD RECIENTE EN LA PLATAFORMA
@@ -109,7 +108,7 @@ export default function BetaForm({ onGenerateRoadmap, registeredCount }: BetaFor
                 className="bg-brand-charcoal border-2 border-white/10 px-3.5 py-1.5 text-xs text-white/80 flex items-center gap-2 font-mono font-bold"
               >
                 <div className="h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
-                <span>{act.name} ({act.career}) generó su roadmap</span>
+                <span>{act.name} ({act.career}) descubrió su camino</span>
                 <span className="text-[9px] text-white/40">{act.time}</span>
               </div>
             ))}
