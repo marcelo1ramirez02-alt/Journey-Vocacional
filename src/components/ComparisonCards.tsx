@@ -12,7 +12,7 @@ interface ComparisonCardsProps {
 
 export default function ComparisonCards({ onSelectCareerForOnboarding }: ComparisonCardsProps) {
   const [careers, setCareers] = useState<VocationalCareer[]>(MANANTIAL_CAREERS);
-  const [dbSource, setDbSource] = useState<'supabase' | 'local_fallback'>('local_fallback');
+  const [dbSource, setDbSource] = useState<'remote' | 'local_fallback'>('local_fallback');
   const [areaFilter, setAreaFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | 'Carrera universitaria' | 'Programa técnico'>('all');
   const [showAll, setShowAll] = useState<boolean>(false);
@@ -51,7 +51,7 @@ export default function ComparisonCards({ onSelectCareerForOnboarding }: Compari
             </span>
             <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 border-2 border-brand-charcoal px-2.5 py-1 inline-flex items-center gap-1">
               <Database className="h-3 w-3" />
-              <span>{dbSource === 'supabase' ? 'Supabase DB Activa' : 'Base de Datos Sincronizada'}</span>
+              <span>{dbSource === 'remote' ? 'Catálogo conectado' : 'Base de datos sincronizada'}</span>
             </span>
           </div>
 

@@ -17,7 +17,7 @@ const isConfigured = Boolean(
 
 if (!isConfigured) {
   console.warn(
-    'Supabase: URL o Anon Key no configuradas en .env. Se utilizará sincronización local con los datasets de Manantial (40 carreras y 10 perfiles).'
+    'Conexión de datos no configurada. Se utilizará el catálogo local de carreras y perfiles.'
   );
 }
 
@@ -28,12 +28,12 @@ export const supabase = isConfigured
 export { isConfigured };
 
 /**
- * Obtiene el catálogo de 40 carreras desde la tabla `vocational_careers` de Supabase.
+ * Obtiene el catálogo de carreras desde la base de datos remota.
  * Si aún no se ha corrido la migración SQL o no hay conexión, devuelve el catálogo oficial local.
  */
 export async function fetchCareersFromSupabase(): Promise<{
   careers: VocationalCareer[];
-  source: 'supabase' | 'local_fallback';
+  source: 'remote' | 'local_fallback';
 }> {
   if (supabase && isConfigured) {
     try {
@@ -43,7 +43,7 @@ export async function fetchCareersFromSupabase(): Promise<{
         .order('id', { ascending: true });
 
       if (!error && data && data.length > 0) {
-        return { careers: data as VocationalCareer[], source: 'supabase' };
+        return { careers: data as VocationalCareer[], source: 'remote' };
       }
     } catch (e) {
       console.warn('Fallback a catálogo local de carreras:', e);
@@ -53,11 +53,11 @@ export async function fetchCareersFromSupabase(): Promise<{
 }
 
 /**
- * Obtiene los 10 perfiles ficticios de estudiantes desde `vocational_profiles` en Supabase.
+ * Obtiene los perfiles ficticios de estudiantes desde la base de datos remota.
  */
 export async function fetchProfilesFromSupabase(): Promise<{
   profiles: VocationalStudentProfile[];
-  source: 'supabase' | 'local_fallback';
+  source: 'remote' | 'local_fallback';
 }> {
   if (supabase && isConfigured) {
     try {
@@ -88,7 +88,7 @@ export async function fetchProfilesFromSupabase(): Promise<{
           preferencia: row.preferencia,
           preocupacion: row.preocupacion
         }));
-        return { profiles: mapped, source: 'supabase' };
+        return { profiles: mapped, source: 'remote' };
       }
     } catch (e) {
       console.warn('Fallback a perfiles ficticios locales:', e);
@@ -98,7 +98,7 @@ export async function fetchProfilesFromSupabase(): Promise<{
 }
 
 /**
- * Guarda la sesión anónima de orientación vocacional y los 3 caminos recomendados en Supabase (`vocational_sessions`).
+ * Guarda la sesión anónima de orientación vocacional y los 3 caminos recomendados en la base de datos remota.
  */
 export async function saveVocationalSessionToSupabase(data: OnboardingData): Promise<boolean> {
   if (!supabase || !isConfigured) return false;
@@ -126,18 +126,18 @@ export async function saveVocationalSessionToSupabase(data: OnboardingData): Pro
     }
     return true;
   } catch (err) {
-    console.warn('Error guardando sesión vocacional en Supabase:', err);
+    console.warn('Error guardando la sesión vocacional:', err);
     return false;
   }
 }
 
 /**
- * Obtiene el registro de becas generales anuales desde `vocational_scholarships` en Supabase,
+ * Obtiene el registro de becas generales anuales desde la base de datos remota,
  * fusionando de forma segura con el catálogo local oficial en caso de migración pendiente o sin red.
  */
 export async function fetchScholarshipsFromSupabase(): Promise<{
   scholarships: AnnualScholarship[];
-  source: 'supabase' | 'local_fallback';
+  source: 'remote' | 'local_fallback';
 }> {
   if (supabase && isConfigured) {
     try {
@@ -172,7 +172,7 @@ export async function fetchScholarshipsFromSupabase(): Promise<{
         const missingLocal = ANNUAL_SCHOLARSHIPS.filter((s) => !seenIds.has(s.id));
         return {
           scholarships: [...mappedFromDb, ...missingLocal],
-          source: 'supabase'
+          source: 'remote'
         };
       }
     } catch (e) {
@@ -183,12 +183,12 @@ export async function fetchScholarshipsFromSupabase(): Promise<{
 }
 
 /**
- * Obtiene las 93 universidades licenciadas y sus filiales desde `vocational_universities` en Supabase,
+ * Obtiene las universidades y sus filiales desde la base de datos remota,
  * con respaldo inmediato al directorio curado local.
  */
 export async function fetchUniversitiesFromSupabase(): Promise<{
   universities: LicensedUniversity[];
-  source: 'supabase' | 'local_fallback';
+  source: 'remote' | 'local_fallback';
 }> {
   if (supabase && isConfigured) {
     try {
@@ -210,7 +210,7 @@ export async function fetchUniversitiesFromSupabase(): Promise<{
           licenciada: Boolean(row.licenciada),
           sedes: Array.isArray(row.sedes) ? row.sedes : []
         }));
-        return { universities: mapped, source: 'supabase' };
+        return { universities: mapped, source: 'remote' };
       }
     } catch (e) {
       console.warn('Fallback a catálogo local de universidades:', e);
@@ -222,7 +222,7 @@ export async function fetchUniversitiesFromSupabase(): Promise<{
 /** Obtiene el catálogo curado de institutos tecnológicos, con respaldo local. */
 export async function fetchInstitutesFromSupabase(): Promise<{
   institutes: TechnicalInstitute[];
-  source: 'supabase' | 'local_fallback';
+  source: 'remote' | 'local_fallback';
 }> {
   if (supabase && isConfigured) {
     try {
@@ -239,7 +239,7 @@ export async function fetchInstitutesFromSupabase(): Promise<{
           tipoIes: row.tipo_ies,
           sedes: Array.isArray(row.sedes) ? row.sedes : []
         }));
-        return { institutes: mapped, source: 'supabase' };
+        return { institutes: mapped, source: 'remote' };
       }
     } catch (e) {
       console.warn('Fallback a catálogo local de institutos:', e);

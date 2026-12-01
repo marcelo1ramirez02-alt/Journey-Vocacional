@@ -87,7 +87,7 @@ export default function App() {
     setOnboardingActive(false);
     localStorage.setItem('journey_user_profile', JSON.stringify(data));
     
-    // Save anonymous vocational session to Supabase (`vocational_sessions`)
+    // Save the anonymous vocational session
     saveVocationalSessionToSupabase(data);
 
     setRegisteredCount((prev) => prev + 1);

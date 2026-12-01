@@ -180,26 +180,26 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
   const [selectedRegion, setSelectedRegion] = useState<string>('');
   const [selectedDistrito, setSelectedDistrito] = useState<string>('');
 
-  // Dynamic accumulated profile & working hypothesis inferred progressively by the LLM
+  // Accumulated profile and working hypothesis inferred during the conversation
   const [accumulatedProfile, setAccumulatedProfile] =
     useState<AccumulatedVocationalProfile>(EMPTY_PROFILE);
   const [workingHypothesis, setWorkingHypothesis] = useState<string>('');
 
-  // Live chat messages history generated dynamically by Agent Platform LLM
+  // Live chat messages generated dynamically by the vocational assistant
   const [messages, setMessages] = useState<InterviewChatMessage[]>([]);
 
   // Free conversational input box
   const [chatInput, setChatInput] = useState<string>('');
 
-  // Raw Q&A pairs for Supabase session logging
+  // Raw Q&A pairs for anonymous session logging
   const [qaLog, setQaLog] = useState<
     Array<{ situationId: number; question: string; answer: string }>
   >([]);
 
-  // Catalog from Supabase
+  // Education catalog
   const [careersCatalog, setCareersCatalog] = useState<VocationalCareer[]>(MANANTIAL_CAREERS);
 
-  // LLM typing state & final recommendation generation state
+  // Assistant response state and final recommendation generation state
   const [isLlmTyping, setIsLlmTyping] = useState<boolean>(true);
   const [isGeneratingFinal, setIsGeneratingFinal] = useState<boolean>(false);
   const [isInitError, setIsInitError] = useState<boolean>(false);
@@ -247,13 +247,13 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
         }
         const errData = await res.json().catch(() => ({}));
         throw new Error(
-          errData?.error || 'No se pudo conectar con el LLM de Agent Platform para iniciar el chat.'
+          'No se pudo iniciar el orientador vocacional. Revisa tu conexión e inténtalo de nuevo.'
         );
       }
 
       const data = await res.json();
       if (!data?.nextQuestion && !data?.reaction) {
-        throw new Error('El LLM de Agent Platform no devolvió un escenario inicial válido.');
+        throw new Error('No se recibió una situación inicial válida.');
       }
 
       const topicLabel = cleanBadge(data.currentTopicBadge) || 'ESCENARIO INICIAL';
@@ -276,7 +276,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
       setIsInitError(true);
       setErrorMsg(
         err?.message ||
-          'No se pudo iniciar la conversación en vivo con Agent Platform. Revisa tu conexión e inténtalo de nuevo.'
+          'No se pudo iniciar la conversación. Revisa tu conexión e inténtalo de nuevo.'
       );
     } finally {
       setIsLlmTyping(false);
@@ -309,7 +309,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
 
   const validMessagesCount = messages.filter((m) => !m.isGuardrailIntervention).length;
 
-  // Send the student's message and let Agent Platform LLM dynamically generate the next scenario/question
+  // Send the student's message and generate the next scenario and question
   const handleSendTurn = async (overrideText?: string) => {
     if (isLlmTyping || isGeneratingFinal || isInitError || lastCompletedPayload) return;
 
@@ -321,7 +321,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
 
     setErrorMsg(null);
 
-    // LAYER 1 GUARDRAIL: Deterministic pre-LLM check for off-topic, jailbreaks, PII, or insistence
+    // LAYER 1 GUARDRAIL: Deterministic pre-response check for off-topic messages and sensitive data
     const guardrailCheck = evaluateVocationalGuardrails(
       freeText,
       false,
@@ -408,7 +408,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
         }
         const errData = await res.json().catch(() => ({}));
         throw new Error(
-          errData?.error || 'Error al comunicarse con el LLM de Agent Platform.'
+          'No se pudo enviar tu respuesta. Revisa tu conexión e inténtalo de nuevo.'
         );
       }
 
@@ -416,7 +416,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
       const llmFlaggedOffTopic = Boolean(data.isOffTopicOrInvalid);
       const llmGuardrailReason = data.guardrailReason || 'Consulta fuera del contexto vocacional';
 
-      // LAYER 2 GUARDRAIL: If Agent Platform LLM flagged the message as off-topic/derailment, DO NOT advance turn
+      // LAYER 2 GUARDRAIL: If the assistant flags an off-topic message, do not advance the turn
       if (llmFlaggedOffTopic) {
         const nextStrikes = offTopicStrikes + 1;
         setOffTopicStrikes(nextStrikes);
@@ -488,7 +488,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
       setIsLlmTyping(false);
 
       if (studentTurnNumber < TOTAL_STUDENT_TURNS) {
-        // Append LLM dynamic response + next adaptive scenario (Messages 3, 5, 7, 9, 11, 13, 15, 17, 19)
+        // Append the dynamic response and next adaptive scenario
         const nextTurn = studentTurnNumber + 1;
         const topicLabel = cleanBadge(data.currentTopicBadge) || 'SIGUIENTE ESCENARIO';
         const { options: turnOptions, cleanedQuestion: turnClosingQuestion } =
@@ -541,7 +541,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
       setIsLlmTyping(false);
       setErrorMsg(
         err?.message ||
-          'Hubo un problema de conexión con Agent Platform. Tus datos siguen intactos, vuelve a enviar tu mensaje.'
+          'Hubo un problema de conexión. Tus datos siguen intactos; vuelve a enviar tu mensaje.'
       );
     }
   };
@@ -564,7 +564,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
         throw new Error(
-          errData?.error || 'No se pudieron generar los 3 caminos desde Agent Platform.'
+          'No se pudieron generar los 3 caminos. Inténtalo nuevamente.'
         );
       }
 
@@ -644,7 +644,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
       setIsGeneratingFinal(false);
       setRecommendErrorMsg(
         err?.message ||
-          'Ocurrió un error al generar tu Mesa de Decisión con Agent Platform. No perdiste tus 20 mensajes, puedes reintentarlo ahora.'
+          'Ocurrió un error al generar tu Mesa de Decisión. No perdiste tus 20 mensajes; puedes reintentarlo ahora.'
       );
     }
   };
@@ -661,7 +661,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
           <Sparkles className="h-8 w-8 text-brand-blue animate-spin" />
         </div>
         <h3 className="text-xl sm:text-2xl font-black uppercase text-brand-charcoal">
-          El LLM de Agent Platform está infiriendo tus 3 caminos tras los 20 mensajes...
+          El orientador vocacional está preparando tus 3 caminos a partir de la conversación...
         </h3>
         <p className="text-xs sm:text-sm text-brand-charcoal/70 mt-2 max-w-lg mx-auto font-medium">
           Cruzando toda nuestra conversación (tus intereses, fortalezas, estilo de trabajo, cursos fuertes, lo que prefieres evitar y el plan en casa) con las{' '}
@@ -694,7 +694,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
                 Conversación Dinámica con tu Orientador IA
               </span>
               <span className="text-[9px] font-mono font-black uppercase bg-brand-light-blue text-brand-blue border border-brand-blue/30 px-1.5 py-0.5">
-                Agent Platform LLM
+                ORIENTACIÓN PERSONALIZADA
               </span>
             </div>
             <p className="text-[10px] font-mono text-brand-charcoal/60">
@@ -898,7 +898,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
                       {msg.isGuardrailIntervention
                         ? '🛡️ Guardrail Vocacional · Protección de Contexto'
                         : isAssistant
-                        ? '🤖 Orientador IA · Agent Platform'
+                        ? '🤖 Orientador IA'
                         : `🧑 ${anonymousAlias || 'Estudiante'} (${selectedGrado})`}
                     </span>
                     {msg.badge && (
@@ -916,7 +916,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
                     )}
                   </div>
 
-                  {/* Concise LLM bridge & scenario intro */}
+                  {/* Concise bridge between the response and scenario */}
                   {msg.reaction && (
                     <p
                       className={`text-xs sm:text-sm font-medium leading-relaxed whitespace-pre-line ${
@@ -976,7 +976,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
           })}
         </AnimatePresence>
 
-        {/* Typing indicator while waiting for Agent Platform LLM */}
+        {/* Typing indicator while the vocational assistant prepares a response */}
         {isLlmTyping && (
           <motion.div
             initial={{ opacity: 0, y: 6 }}
@@ -988,8 +988,8 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
             </div>
             <div className="bg-white border-2 border-brand-charcoal px-3.5 py-2.5 text-xs font-mono font-bold text-brand-blue shadow-[2px_2px_0px_rgba(51,49,51,1)]">
               {messages.length === 0
-                ? 'Conectando con Agent Platform para crear tu primer escenario...'
-                : 'El Orientador IA (Agent Platform) está pensando el siguiente escenario...'}
+                ? 'Preparando el primer escenario...'
+                : 'El orientador IA está preparando el siguiente escenario...'}
             </div>
           </motion.div>
         )}
@@ -998,7 +998,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
         {isInitError && !isLlmTyping && (
           <div className="bg-red-50 border-2 border-red-600 p-4 text-center space-y-3">
             <p className="text-xs font-mono font-bold text-red-700">
-              ⚠️ {errorMsg || 'No se pudo iniciar el chat con Agent Platform.'}
+              ⚠️ {errorMsg || 'No se pudo iniciar el chat. Revisa tu conexión e inténtalo de nuevo.'}
             </p>
             <button
               type="button"
@@ -1006,7 +1006,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
               className="brutalist-button brutalist-button-primary text-xs py-2 px-4 font-mono font-black uppercase inline-flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              Reintentar conexión con Agent Platform
+              Reintentar conversación
             </button>
           </div>
         )}
@@ -1023,7 +1023,7 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
               className="brutalist-button brutalist-button-primary text-xs py-2.5 px-5 font-mono font-black uppercase inline-flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              Reintentar generación de mis 3 Caminos con Agent Platform
+              Reintentar generación de mis 3 caminos
             </button>
           </div>
         )}

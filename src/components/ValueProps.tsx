@@ -49,7 +49,7 @@ export default function ValueProps() {
             la herramienta te orienta con datos reales. la decisión siempre es tuya.
           </h2>
           <p className="mt-3 text-brand-charcoal/80 text-xs sm:text-sm leading-relaxed font-medium">
-            Muchos jóvenes de 4.° y 5.° de secundaria abandonan en el primer año porque eligieron a ciegas o por presión. Journey conecta tus intereses, tus cursos del cole y la economía familiar con 40 carreras y programas técnicos almacenados en Supabase.
+            Muchos jóvenes de 4.° y 5.° de secundaria abandonan en el primer año porque eligieron a ciegas o por presión. Journey conecta tus intereses, tus cursos del cole y la economía familiar con 40 carreras y programas técnicos de su catálogo educativo.
           </p>
         </div>
 
