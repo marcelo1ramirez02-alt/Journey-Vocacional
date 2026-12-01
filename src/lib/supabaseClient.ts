@@ -1,6 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
 import { VocationalCareer, VocationalStudentProfile, OnboardingData } from '../types';
 import { MANANTIAL_CAREERS, MANANTIAL_PROFILES } from '../data/manantialData';
+import { ANNUAL_SCHOLARSHIPS, AnnualScholarship, ScholarshipCareerKind } from '../data/scholarships';
+import { LICENSED_UNIVERSITIES, LicensedUniversity } from '../data/universities';
+import { TECHNICAL_INSTITUTES, TechnicalInstitute } from '../data/institutes';
 
 const supabaseUrl = (import.meta as any).env?.VITE_SUPABASE_URL || '';
 const supabaseAnonKey = (import.meta as any).env?.VITE_SUPABASE_ANON_KEY || '';
@@ -126,4 +129,121 @@ export async function saveVocationalSessionToSupabase(data: OnboardingData): Pro
     console.warn('Error guardando sesión vocacional en Supabase:', err);
     return false;
   }
+}
+
+/**
+ * Obtiene el registro de becas generales anuales desde `vocational_scholarships` en Supabase,
+ * fusionando de forma segura con el catálogo local oficial en caso de migración pendiente o sin red.
+ */
+export async function fetchScholarshipsFromSupabase(): Promise<{
+  scholarships: AnnualScholarship[];
+  source: 'supabase' | 'local_fallback';
+}> {
+  if (supabase && isConfigured) {
+    try {
+      const { data, error } = await supabase
+        .from('vocational_scholarships')
+        .select('*')
+        .order('orden', { ascending: true });
+
+      if (!error && data && data.length > 0) {
+        const mappedFromDb: AnnualScholarship[] = data.map((row: any) => {
+          const localMatch = ANNUAL_SCHOLARSHIPS.find((s) => s.id === row.id);
+          return {
+            id: row.id,
+            programa: row.programa,
+            institucion: row.institucion,
+            tipoCarreraLabel: row.tipo_carrera_label,
+            tiposCarrera: (row.tipos_carrera || ['universitaria']) as ScholarshipCareerKind[],
+            requisitos: row.requisitos,
+            epocaConvocatoria: row.epoca_convocatoria,
+            mesesReferenciales: Array.isArray(row.meses_referenciales) ? row.meses_referenciales : [],
+            enlaceOficial: row.enlace_oficial,
+            enlaceLabel: row.enlace_label || `Portal oficial de ${row.programa}`,
+            areasAfines: Array.isArray(row.areas_afines) ? row.areas_afines : localMatch?.areasAfines,
+            restricciones: {
+              ...(localMatch?.restricciones || {}),
+              ...(row.restricciones || {})
+            }
+          };
+        });
+
+        const seenIds = new Set(mappedFromDb.map((s) => s.id));
+        const missingLocal = ANNUAL_SCHOLARSHIPS.filter((s) => !seenIds.has(s.id));
+        return {
+          scholarships: [...mappedFromDb, ...missingLocal],
+          source: 'supabase'
+        };
+      }
+    } catch (e) {
+      console.warn('Fallback a catálogo local de becas:', e);
+    }
+  }
+  return { scholarships: ANNUAL_SCHOLARSHIPS, source: 'local_fallback' };
+}
+
+/**
+ * Obtiene las 93 universidades licenciadas y sus filiales desde `vocational_universities` en Supabase,
+ * con respaldo inmediato al directorio curado local.
+ */
+export async function fetchUniversitiesFromSupabase(): Promise<{
+  universities: LicensedUniversity[];
+  source: 'supabase' | 'local_fallback';
+}> {
+  if (supabase && isConfigured) {
+    try {
+      const { data, error } = await supabase
+        .from('vocational_universities')
+        .select('*')
+        .order('id', { ascending: true });
+
+      if (!error && data && data.length > 0) {
+        const mapped: LicensedUniversity[] = data.map((row: any) => ({
+          id: row.id,
+          nombre: row.nombre,
+          tipo: row.tipo === 'Pública' ? 'Pública' : 'Privada',
+          regionPrincipal: row.region_principal,
+          direccionSedeCentral: row.direccion_sede_central,
+          telefono: row.telefono || '',
+          sitioWeb: row.sitio_web,
+          estadoLicenciamiento: row.estado_licenciamiento,
+          licenciada: Boolean(row.licenciada),
+          sedes: Array.isArray(row.sedes) ? row.sedes : []
+        }));
+        return { universities: mapped, source: 'supabase' };
+      }
+    } catch (e) {
+      console.warn('Fallback a catálogo local de universidades:', e);
+    }
+  }
+  return { universities: LICENSED_UNIVERSITIES, source: 'local_fallback' };
+}
+
+/** Obtiene el catálogo curado de institutos tecnológicos, con respaldo local. */
+export async function fetchInstitutesFromSupabase(): Promise<{
+  institutes: TechnicalInstitute[];
+  source: 'supabase' | 'local_fallback';
+}> {
+  if (supabase && isConfigured) {
+    try {
+      const { data, error } = await supabase
+        .from('vocational_institutes')
+        .select('*')
+        .order('id', { ascending: true });
+
+      if (!error && data && data.length > 0) {
+        const mapped: TechnicalInstitute[] = data.map((row: any) => ({
+          id: row.id,
+          nombre: row.nombre,
+          tipo: row.tipo === 'Pública' ? 'Pública' : 'Privada',
+          tipoIes: row.tipo_ies,
+          sedes: Array.isArray(row.sedes) ? row.sedes : []
+        }));
+        return { institutes: mapped, source: 'supabase' };
+      }
+    } catch (e) {
+      console.warn('Fallback a catálogo local de institutos:', e);
+    }
+  }
+  return { institutes: TECHNICAL_INSTITUTES, source: 'local_fallback' };
 }

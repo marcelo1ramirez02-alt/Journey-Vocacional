@@ -59,6 +59,8 @@ export interface OnboardingData {
   edad?: number;
   grado?: string;
   ciudad?: string;
+  region?: string;
+  distrito?: string;
   intereses?: string;
   fortalezas?: string;
   estiloTrabajo?: string;

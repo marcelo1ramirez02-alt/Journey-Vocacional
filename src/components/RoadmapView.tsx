@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+﻿import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   CheckCircle2, 
@@ -31,18 +31,33 @@ import {
 } from 'lucide-react';
 import { OnboardingData, RecommendedCareerPath } from '../types';
 import { generateDynamicGraph, GraphNode, CareerTemplate } from '../data';
-import { jsPDF } from 'jspdf';
-import html2canvas from 'html2canvas';
+import { generateVocationalJourneyPDF } from '../lib/vocationalPdfGenerator';
+import {
+  fetchCareersFromSupabase,
+  fetchScholarshipsFromSupabase,
+  fetchUniversitiesFromSupabase,
+  fetchInstitutesFromSupabase
+} from '../lib/supabaseClient';
+import {
+  getRecommendedUniversitiesForPath,
+  resolveStudentLocation
+} from '../lib/universityMatcher';
+import { getRecommendedInstitutesForPath } from '../lib/instituteMatcher';
 import CornerCuts from './CornerCuts';
 import VocationalDecisionTable from './VocationalDecisionTable';
 import CareerBoardExplorer from './CareerBoardExplorer';
 
 interface RoadmapViewProps {
   onboardingData: OnboardingData;
+  onUpdateOnboardingData?: (updated: OnboardingData) => void;
   onReset: () => void;
 }
 
-export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProps) {
+export default function RoadmapView({
+  onboardingData,
+  onUpdateOnboardingData,
+  onReset
+}: RoadmapViewProps) {
   // Current career active
   const [currentCareer, setCurrentCareer] = useState<string>(onboardingData.career || 'Administración de Empresas');
   
@@ -51,8 +66,205 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
   const [loadingRoadmap, setLoadingRoadmap] = useState<boolean>(true);
   const [roadmapError, setRoadmapError] = useState<string | null>(null);
 
-  // Exporting state
+  // Exporting & location regeneration states
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [isRegeneratingLocation, setIsRegeneratingLocation] = useState<boolean>(false);
+  const [localOnboardingState, setLocalOnboardingState] =
+    useState<OnboardingData>(onboardingData);
+  const [liveLocation, setLiveLocation] = useState<{ region: string; distrito: string }>(() =>
+    resolveStudentLocation(onboardingData)
+  );
+
+  useEffect(() => {
+    setLocalOnboardingState(onboardingData);
+    setLiveLocation(resolveStudentLocation(onboardingData));
+  }, [onboardingData]);
+
+  const syncedOnboardingData: OnboardingData = useMemo(
+    () => ({
+      ...localOnboardingState,
+      region: liveLocation.region,
+      distrito: liveLocation.distrito,
+      ciudad:
+        [liveLocation.distrito.trim(), liveLocation.region].filter(Boolean).join(', ') ||
+        'Perú'
+    }),
+    [localOnboardingState, liveLocation]
+  );
+
+  const handleRegenerateByLocation = async (region: string, distrito: string) => {
+    const cleanDist = distrito.trim();
+    const locLabel = [cleanDist, region].filter(Boolean).join(', ') || 'Perú';
+    setIsRegeneratingLocation(true);
+    setLiveLocation({ region, distrito: cleanDist });
+
+    let nextData: OnboardingData = {
+      ...localOnboardingState,
+      region,
+      distrito: cleanDist,
+      ciudad: locLabel
+    };
+
+    try {
+      const [{ careers }, { universities }, { institutes }] = await Promise.all([
+        fetchCareersFromSupabase(),
+        fetchUniversitiesFromSupabase(),
+        fetchInstitutesFromSupabase()
+      ]);
+
+      // Resume la oferta del tipo correcto para cada ruta, usando ubicación y programa académico.
+      const currentPaths = nextData.recommendedPaths || [];
+      const regionalSummaryLines = currentPaths.map((p) => {
+        if (p.tipo.toLowerCase().includes('técnic') || p.tipo.toLowerCase().includes('tecnic')) {
+          const matched = getRecommendedInstitutesForPath(p, nextData, institutes, 3);
+          const pubs = matched.publicas.map((i) => `${i.institute.nombre} — ${i.matchedProgram} (${i.locationLabel})`).join('; ') || 'Sin instituto público afín registrado';
+          const privs = matched.privadas.map((i) => `${i.institute.nombre} — ${i.matchedProgram} (${i.locationLabel})`).join('; ') || 'Sin instituto privado afín registrado';
+          return `- ${p.nombre} (programa técnico): Institutos públicos [${pubs}] | Institutos privados [${privs}]`;
+        }
+        const matched = getRecommendedUniversitiesForPath(p, nextData, universities, 2);
+        const pubs = matched.publicas.map((u) => `${u.university.nombre} (${u.locationLabel})`).join('; ') || 'Sin pública directa';
+        const privs = matched.privadas.map((u) => `${u.university.nombre} (${u.locationLabel})`).join('; ') || 'Sin privada directa';
+        return `- ${p.nombre}: Públicas cercanas [${pubs}] | Privadas cercanas [${privs}]`;
+      });
+
+      const conversationHistory = (nextData.situationAnswers || []).flatMap((qa) => [
+        { role: 'assistant' as const, content: qa.question },
+        { role: 'user' as const, content: qa.answer }
+      ]);
+
+      let regeneratedViaAi = false;
+      try {
+        const res = await fetch('/api/vocational/recommend', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            studentProfile: {
+              profileId: nextData.profileId,
+              alias: nextData.fullName,
+              edad: nextData.edad || 16,
+              grado: nextData.grado || '5.° de secundaria',
+              ciudad: locLabel,
+              region,
+              distrito: cleanDist,
+              intereses: nextData.intereses || '',
+              fortalezas: nextData.fortalezas || '',
+              estiloTrabajo: nextData.estiloTrabajo || '',
+              cursosFuertes: nextData.cursosFuertes || '',
+              cursosOActividadesAEvitar: nextData.cursosOActividadesAEvitar || '',
+              presupuestoMensualSoles: nextData.presupuestoMensualSoles || 800,
+              preferencia: nextData.preferencia || '',
+              preocupacion: nextData.preocupacion || '',
+              situationAnswers: nextData.situationAnswers || []
+            },
+            careersCatalog: careers,
+            conversationHistory,
+            regionalContextSummary: regionalSummaryLines.join('\n')
+          })
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          if (data && Array.isArray(data.recommendations) && data.recommendations.length >= 3) {
+            const enriched: RecommendedCareerPath[] = data.recommendations
+              .slice(0, 3)
+              .map((rec: any, index: number) => {
+                const found =
+                  careers.find((c) => c.id === rec.careerId) ||
+                  careers.find(
+                    (c) => c.nombre.toLowerCase() === (rec.nombre || '').toLowerCase()
+                  ) ||
+                  careers[index];
+                return {
+                  careerId: found.id,
+                  nombre: found.nombre,
+                  tipo: found.tipo,
+                  area: found.area,
+                  duracion_anios: found.duracion_anios,
+                  pension_mensual_min_soles_ref: found.pension_mensual_min_soles_ref,
+                  pension_mensual_max_soles_ref: found.pension_mensual_max_soles_ref,
+                  requisitos: found.requisitos,
+                  cursos_relacionados: found.cursos_relacionados,
+                  intereses_afines: found.intereses_afines,
+                  salidas_laborales: found.salidas_laborales,
+                  affinityScore: rec.affinityScore || 94 - index * 3,
+                  badgeLabel: rec.badgeLabel || `Camino ${index + 1} · Recomendado`,
+                  whyItFitsStudent: rec.whyItFitsStudent,
+                  familyPeaceOfMind: rec.familyPeaceOfMind,
+                  suggestedJobRoles:
+                    Array.isArray(rec.suggestedJobRoles) && rec.suggestedJobRoles.length > 0
+                      ? rec.suggestedJobRoles
+                      : found.salidas_laborales.split(';').map((s) => s.trim())
+                };
+              });
+
+            const nextActivePath =
+              enriched.find((p) => p.nombre === currentCareer) || enriched[0];
+
+            nextData = {
+              ...nextData,
+              career: nextActivePath.nombre,
+              areaOfInterest: nextActivePath.area,
+              industry: nextActivePath.area,
+              counselorGreeting: data.counselorGreeting || nextData.counselorGreeting,
+              recommendedPaths: enriched
+            };
+            if (nextActivePath.nombre !== currentCareer) {
+              setCurrentCareer(nextActivePath.nombre);
+            }
+            regeneratedViaAi = true;
+          }
+        }
+      } catch (aiErr) {
+        console.warn('Fallback regional determinístico activado:', aiErr);
+      }
+
+      // Respaldo determinístico enriquecido si la API de IA no estuvo disponible
+      if (!regeneratedViaAi && nextData.recommendedPaths) {
+        const updatedPaths = nextData.recommendedPaths.map((p) => {
+          const isTech = p.tipo.toLowerCase().includes('técnic') || p.tipo.toLowerCase().includes('tecnic');
+          const matchedUniversities = isTech ? null : getRecommendedUniversitiesForPath(p, nextData, universities, 2);
+          const matchedInstitutes = isTech ? getRecommendedInstitutesForPath(p, nextData, institutes, 3) : null;
+          const topPub = isTech ? matchedInstitutes?.publicas[0] : matchedUniversities?.publicas[0];
+          const topPriv = isTech ? matchedInstitutes?.privadas[0] : matchedUniversities?.privadas[0];
+          const publicName = matchedInstitutes
+            ? matchedInstitutes.publicas[0]?.institute.nombre
+            : matchedUniversities?.publicas[0]?.university.nombre;
+          const privateName = matchedInstitutes
+            ? matchedInstitutes.privadas[0]?.institute.nombre
+            : matchedUniversities?.privadas[0]?.university.nombre;
+          const basePeace = (p.familyPeaceOfMind || '').split(' · En ')[0];
+          const regionalNote =
+            locLabel !== 'Perú'
+              ? ` · En ${locLabel}: ${
+                  topPub
+                  ? `opción pública destacada en ${publicName} (${topPub.locationLabel})`
+                    : 'revisar institutos públicos / becas'
+                }${
+                  topPriv
+                  ? ` y opción privada en ${privateName} (${topPriv.locationLabel}).`
+                    : '.'
+                }`
+              : '';
+          return {
+            ...p,
+            familyPeaceOfMind: `${basePeace}${regionalNote}`
+          };
+        });
+        nextData = {
+          ...nextData,
+          recommendedPaths: updatedPaths
+        };
+      }
+
+      setLocalOnboardingState(nextData);
+      onUpdateOnboardingData?.(nextData);
+      try {
+        localStorage.setItem('journey_user_profile', JSON.stringify(nextData));
+      } catch (_) {}
+    } finally {
+      setIsRegeneratingLocation(false);
+    }
+  };
 
   // Track node status dynamically ('no_iniciado', 'en_progreso', 'aprendido')
   const [nodeStatuses, setNodeStatuses] = useState<Record<string, 'no_iniciado' | 'en_progreso' | 'aprendido'>>({});
@@ -117,9 +329,15 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
       setRoadmapError(null);
       
       const careerKey = currentCareer.trim().replace(/\s+/g, '_').toLowerCase();
-      const industryKey = (onboardingData.industry || 'general').trim().replace(/\s+/g, '_').toLowerCase();
-      const positionKey = (onboardingData.currentPosition || '').trim().replace(/\s+/g, '_').toLowerCase();
-      const cacheKey = `journey_template_${careerKey}_${industryKey}_${positionKey}_v4`;
+      const industryKey = (syncedOnboardingData.industry || 'general').trim().replace(/\s+/g, '_').toLowerCase();
+      const positionKey = (syncedOnboardingData.currentPosition || '').trim().replace(/\s+/g, '_').toLowerCase();
+      const locationLabel = [liveLocation.distrito.trim(), liveLocation.region]
+        .filter(Boolean)
+        .join(', ');
+      const locationSlug = locationLabel
+        ? `_${locationLabel.replace(/\s+/g, '_').toLowerCase()}`
+        : '';
+      const cacheKey = `journey_template_${careerKey}_${industryKey}_${positionKey}${locationSlug}_v4`;
       
       const saved = localStorage.getItem(cacheKey);
       if (saved) {
@@ -139,9 +357,10 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             career: currentCareer,
-            industry: onboardingData.industry,
-            currentPosition: onboardingData.currentPosition || '',
-            stage: onboardingData.stage || 'estudiante'
+            industry: syncedOnboardingData.industry,
+            currentPosition: syncedOnboardingData.currentPosition || '',
+            stage: syncedOnboardingData.stage || 'estudiante',
+            location: locationLabel
           })
         });
         if (!res.ok) {
@@ -171,7 +390,7 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
     };
 
     fetchCustomRoadmap();
-  }, [currentCareer, onboardingData.industry]);
+  }, [currentCareer, syncedOnboardingData.industry, liveLocation.region, liveLocation.distrito]);
 
   // Retrieve dynamic nodes
   const graphNodes = useMemo(
@@ -300,51 +519,27 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
 
   const selectedPathIds = getPathToNode(selectedNodeId);
 
-  // PDF Export logic
+  // PDF Export logic (vectorial Journey A4 generator synced 1:1 with UI)
   const exportToPDF = async () => {
     setIsExporting(true);
     try {
-      const page1 = document.getElementById('pdf-page-1');
-      const page2 = document.getElementById('pdf-page-2');
-      
-      if (!page1) {
-        throw new Error('No se encontró el lienzo de exportación de PDF.');
-      }
+      const [{ scholarships }, { universities }, { institutes }] = await Promise.all([
+        fetchScholarshipsFromSupabase(),
+        fetchUniversitiesFromSupabase(),
+        fetchInstitutesFromSupabase()
+      ]);
 
-      const pdf = new jsPDF({
-        orientation: 'landscape',
-        unit: 'mm',
-        format: 'a4'
+      await generateVocationalJourneyPDF({
+        onboardingData: syncedOnboardingData,
+        activeCareerName: currentCareer,
+        activeTemplate: customTemplate,
+        scholarships,
+        universities,
+        institutes
       });
-
-      // Render page 1
-      const canvas1 = await html2canvas(page1, {
-        scale: 2,
-        useCORS: true,
-        logging: false,
-        backgroundColor: '#f8fafc'
-      });
-      const imgData1 = canvas1.toDataURL('image/jpeg', 0.95);
-      pdf.addImage(imgData1, 'JPEG', 0, 0, 297, 210);
-
-      // Render page 2 if progression template exists
-      if (page2) {
-        pdf.addPage();
-        const canvas2 = await html2canvas(page2, {
-          scale: 2,
-          useCORS: true,
-          logging: false,
-          backgroundColor: '#f8fafc'
-        });
-        const imgData2 = canvas2.toDataURL('image/jpeg', 0.95);
-        pdf.addImage(imgData2, 'JPEG', 0, 0, 297, 210);
-      }
-
-      const fileName = `Roadmap_${currentCareer.trim().replace(/\s+/g, '_')}_Journey.pdf`;
-      pdf.save(fileName);
     } catch (error) {
       console.error('Error al exportar PDF:', error);
-      alert('Hubo un error al generar tu PDF interactivo. Por favor, intenta nuevamente.');
+      alert('Hubo un error al generar tu PDF vocacional. Por favor, intenta nuevamente.');
     } finally {
       setIsExporting(false);
     }
@@ -487,13 +682,17 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
     }
   };
 
-  if (loadingRoadmap) {
+  if (loadingRoadmap && !customTemplate) {
     return (
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
         <VocationalDecisionTable
-          onboardingData={onboardingData}
+          onboardingData={syncedOnboardingData}
           activeCareerName={currentCareer}
           onSelectCareerForRoadmap={handleSelectVocationalPath}
+          onRegenerateByLocation={handleRegenerateByLocation}
+          isRegeneratingLocation={isRegeneratingLocation}
+          onExportPDF={exportToPDF}
+          isExporting={isExporting}
           onReset={onReset}
         />
         <div className="min-h-[40vh] flex flex-col items-center justify-center py-14 px-4 sm:px-6 lg:px-8 text-center bg-white border-2 border-brand-charcoal shadow-[6px_6px_0px_rgba(51,49,51,1)] max-w-3xl mx-auto my-4 relative overflow-hidden">
@@ -521,9 +720,13 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
     <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-4">
       {/* 0. VOCATIONAL DECISION TABLE ("MESA DE DECISIÓN" LADO A LADO + CHATBOT IA) */}
       <VocationalDecisionTable
-        onboardingData={onboardingData}
+        onboardingData={syncedOnboardingData}
         activeCareerName={currentCareer}
         onSelectCareerForRoadmap={handleSelectVocationalPath}
+        onRegenerateByLocation={handleRegenerateByLocation}
+        isRegeneratingLocation={isRegeneratingLocation}
+        onExportPDF={exportToPDF}
+        isExporting={isExporting}
         onReset={onReset}
       />
       
@@ -583,24 +786,27 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
               </span>
             </div>
 
-            <button
-              onClick={exportToPDF}
-              disabled={isExporting}
-              className="brutalist-button brutalist-button-primary text-xs py-2.5 px-4 flex items-center justify-center gap-2"
-            >
-              <CornerCuts size={6} color="text-brand-blue" />
-              {isExporting ? (
-                <>
-                  <div className="h-3.5 w-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  Generando PDF...
-                </>
-              ) : (
-                <>
-                  <FileText className="h-3.5 w-3.5" />
-                  Exportar PDF
-                </>
-              )}
-            </button>
+            {(!syncedOnboardingData.recommendedPaths ||
+              syncedOnboardingData.recommendedPaths.length === 0) && (
+              <button
+                onClick={exportToPDF}
+                disabled={isExporting}
+                className="brutalist-button brutalist-button-primary text-xs py-2.5 px-4 flex items-center justify-center gap-2"
+              >
+                <CornerCuts size={6} color="text-brand-blue" />
+                {isExporting ? (
+                  <>
+                    <div className="h-3.5 w-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    Generando PDF...
+                  </>
+                ) : (
+                  <>
+                    <FileText className="h-3.5 w-3.5" />
+                    Exportar PDF
+                  </>
+                )}
+              </button>
+            )}
 
             <button
               onClick={onReset}
@@ -723,7 +929,8 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
                     <stop offset="100%" stopColor="#334155" />
                   </linearGradient>
 
-                  <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+                  {/* userSpaceOnUse: avoids zero-height bbox bug on perfectly horizontal paths */}
+                  <filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="5200" height="1600">
                     <feGaussianBlur stdDeviation="4" result="blur" />
                     <feMerge>
                       <feMergeNode in="blur" />
@@ -801,14 +1008,31 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
 
                             // Highlight the line if path is highlighted or gap is mastered
                             const isLineActive = isPathHighlighted || isGapMastered;
+                            const gBase = `gap-${parent.id}-${node.id}-${idx}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+                            const g1 = `${gBase}-a`;
+                            const g2 = `${gBase}-b`;
 
                             return (
                               <g key={`${parent.id}-${node.id}-gap-curve-${idx}`}>
+                                {isLineActive && !isGapMastered && (
+                                  <defs>
+                                    <linearGradient id={g1} gradientUnits="userSpaceOnUse" x1={bx1} y1={by1} x2={bx2} y2={by2}>
+                                      <stop offset="0%" stopColor="#0042FF" />
+                                      <stop offset="50%" stopColor="#3B82F6" />
+                                      <stop offset="100%" stopColor="#00D2FF" />
+                                    </linearGradient>
+                                    <linearGradient id={g2} gradientUnits="userSpaceOnUse" x1={jx1} y1={jy1} x2={jx2} y2={jy2}>
+                                      <stop offset="0%" stopColor="#0042FF" />
+                                      <stop offset="50%" stopColor="#3B82F6" />
+                                      <stop offset="100%" stopColor="#00D2FF" />
+                                    </linearGradient>
+                                  </defs>
+                                )}
                                 {/* Segment 1 */}
                                 {isLineActive && (
                                   <path 
                                     d={pathData1} 
-                                    stroke={isGapMastered ? "#10b981" : "url(#activeLine)"} 
+                                    stroke={isGapMastered ? "#10b981" : `url(#${g1})`} 
                                     strokeWidth="5" 
                                     fill="none" 
                                     strokeOpacity="0.4"
@@ -818,7 +1042,7 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
                                 )}
                                 <path 
                                   d={pathData1} 
-                                  stroke={isLineActive ? (isGapMastered ? "#10b981" : "url(#activeLine)") : "rgba(51, 49, 51, 0.15)"} 
+                                  stroke={isLineActive ? (isGapMastered ? "#10b981" : `url(#${g1})`) : "rgba(51, 49, 51, 0.15)"} 
                                   strokeWidth={isLineActive ? "2.5" : "1.5"} 
                                   fill="none" 
                                   strokeDasharray={isLineActive ? "6, 4" : "none"}
@@ -833,7 +1057,7 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
                                 {isLineActive && (
                                   <path 
                                     d={pathData2} 
-                                    stroke={isGapMastered ? "#10b981" : "url(#activeLine)"} 
+                                    stroke={isGapMastered ? "#10b981" : `url(#${g2})`} 
                                     strokeWidth="5" 
                                     fill="none" 
                                     strokeOpacity="0.4"
@@ -843,7 +1067,7 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
                                 )}
                                 <path 
                                   d={pathData2} 
-                                  stroke={isLineActive ? (isGapMastered ? "#10b981" : "url(#activeLine)") : "rgba(51, 49, 51, 0.15)"} 
+                                  stroke={isLineActive ? (isGapMastered ? "#10b981" : `url(#${g2})`) : "rgba(51, 49, 51, 0.15)"} 
                                   strokeWidth={isLineActive ? "2.5" : "1.5"} 
                                   fill="none" 
                                   strokeDasharray={isLineActive ? "6, 4" : "none"}
@@ -863,14 +1087,25 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
                     // Horizontal cubic bezier curve
                     const controlOffset = Math.abs(x2 - x1) * 0.45;
                     const pathData = `M ${x1} ${y1} C ${x1 + controlOffset} ${y1}, ${x2 - controlOffset} ${y2}, ${x2} ${y2}`;
+                    // Per-connection gradient in user space so straight horizontal lines still render
+                    const gradId = `activeLine-${parent.id}-${node.id}`.replace(/[^a-zA-Z0-9_-]/g, '_');
 
                     return (
                       <g key={`${parent.id}-${node.id}`}>
+                        {isPathHighlighted && (
+                          <defs>
+                            <linearGradient id={gradId} gradientUnits="userSpaceOnUse" x1={x1} y1={y1} x2={x2} y2={y2}>
+                              <stop offset="0%" stopColor="#0042FF" />
+                              <stop offset="50%" stopColor="#3B82F6" />
+                              <stop offset="100%" stopColor="#00D2FF" />
+                            </linearGradient>
+                          </defs>
+                        )}
                         {/* Glowing backdrop path */}
                         {isPathHighlighted && (
                           <path 
                             d={pathData} 
-                            stroke="url(#activeLine)" 
+                            stroke={`url(#${gradId})`} 
                             strokeWidth="5" 
                             fill="none" 
                             strokeOpacity="0.4"
@@ -882,7 +1117,7 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
                         {/* Solid connector path */}
                         <path 
                           d={pathData} 
-                          stroke={isPathHighlighted ? "url(#activeLine)" : "rgba(51, 49, 51, 0.15)"} 
+                          stroke={isPathHighlighted ? `url(#${gradId})` : "rgba(51, 49, 51, 0.15)"} 
                           strokeWidth={isPathHighlighted ? "2.5" : "1.5"} 
                           fill="none" 
                           strokeDasharray={isPathHighlighted ? "6, 4" : "none"}
@@ -963,27 +1198,6 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
                         <span className={`text-[8px] font-mono uppercase font-black tracking-wider border-2 px-1.5 py-0.5 ${styles.badge}`}>
                           {node.type}
                         </span>
-
-                        {/* Status Checker Icon */}
-                        <button 
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            // cycle status click
-                            const nextStatus = currentStatus === 'no_iniciado' ? 'en_progreso' : currentStatus === 'en_progreso' ? 'aprendido' : 'no_iniciado';
-                            updateNodeStatus(node.id, nextStatus);
-                          }}
-                          className="p-0.5 rounded border border-brand-charcoal/20 hover:border-brand-charcoal bg-white transition-all cursor-pointer"
-                        >
-                          {currentStatus === 'aprendido' ? (
-                            <div className="h-3.5 w-3.5 bg-emerald-500 border border-brand-charcoal flex items-center justify-center text-white">
-                              <Check className="h-2.5 w-2.5 stroke-[3]" />
-                            </div>
-                          ) : currentStatus === 'en_progreso' ? (
-                            <span className="h-3.5 w-3.5 border border-brand-charcoal bg-brand-blue animate-pulse block" />
-                          ) : (
-                            <span className="h-3.5 w-3.5 border border-brand-charcoal/20 bg-white block" />
-                          )}
-                        </button>
                       </div>
 
                       <div>
@@ -1062,27 +1276,6 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
                         }`}>
                           {typeConfig.label}
                         </span>
-                        
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleGapMastered(node.id, gap.name);
-                          }}
-                          className={`flex-shrink-0 w-6 h-6 rounded-lg border flex items-center justify-center transition-all duration-300 cursor-pointer ${
-                            isMastered
-                              ? 'bg-emerald-500 border-emerald-400 text-slate-950 hover:bg-emerald-400 animate-pulse'
-                              : 'bg-slate-950 border-[rgba(255,255,255,0.1)] hover:border-emerald-500 text-slate-400 hover:text-emerald-300'
-                          }`}
-                          title={isMastered ? "Marcar como pendiente" : "Marcar como dominado"}
-                        >
-                          {isMastered ? (
-                            <svg className="w-3.5 h-3.5 text-slate-950" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7" />
-                            </svg>
-                          ) : (
-                            <span className="text-sm font-bold leading-none">+</span>
-                          )}
-                        </button>
                       </div>
 
                       <div className="flex-1 flex flex-col justify-center my-1.5 min-w-0">
@@ -1282,373 +1475,6 @@ export default function RoadmapView({ onboardingData, onReset }: RoadmapViewProp
           </div>
         </div>
       )}
-
-      {/* HIDDEN PRINT-OPTIMIZED CONTAINERS FOR PDF EXPORT */}
-      <div 
-        style={{ 
-          position: 'absolute', 
-          top: '-9999px', 
-          left: '-9999px', 
-          width: '1188px', 
-          pointerEvents: 'none', 
-          zIndex: -100,
-          opacity: 0
-        }}
-      >
-        {/* PAGE 1: Horizontal Roadmap Overview */}
-        <div 
-          id="pdf-page-1"
-          style={{ width: '1188px', height: '840px' }}
-          className="bg-slate-50 p-8 flex flex-col justify-between text-slate-800 font-sans"
-        >
-          {/* Header */}
-          <div className="flex items-center justify-between border-b-2 border-indigo-100 pb-4">
-            <div>
-              <div className="flex items-center gap-2 mb-1">
-                <span className="text-[10px] font-extrabold uppercase tracking-widest text-white bg-indigo-600 px-3 py-1 rounded-full">
-                  Journey AI
-                </span>
-                <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-2 py-1 rounded-md border border-indigo-100 uppercase font-mono">
-                  HOJA DE RUTA PROFESIONAL
-                </span>
-              </div>
-              <h1 className="text-2xl font-black text-slate-900 leading-none">
-                {currentCareer}
-              </h1>
-              <p className="text-xs text-slate-500 mt-1">
-                Mapa interactivo adaptado y optimizado para el sector de la industria.
-              </p>
-            </div>
-            
-            <div className="text-right">
-              <span className="text-[10px] font-bold text-slate-400 block uppercase tracking-widest font-mono">Generado el</span>
-              <span className="text-sm font-bold text-slate-700 block font-mono">
-                {new Date().toLocaleDateString('es-ES', { year: 'numeric', month: 'long', day: 'numeric' })}
-              </span>
-              <span className="text-[11px] font-medium text-indigo-600 bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-100 mt-1.5 inline-block">
-                {onboardingData.fullName || onboardingData.email}
-              </span>
-            </div>
-          </div>
-
-          {/* Stats Bar */}
-          <div className="grid grid-cols-4 gap-4 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm my-4">
-            <div className="border-r border-slate-100">
-              <span className="text-[9px] font-extrabold text-slate-400 block uppercase tracking-wider font-mono">Perfil de Usuario</span>
-              <span className="text-xs font-bold text-slate-700 capitalize block mt-0.5">{onboardingData.stage?.replace('_', ' ')}</span>
-            </div>
-            <div className="border-r border-slate-100">
-              <span className="text-[9px] font-extrabold text-slate-400 block uppercase tracking-wider font-mono">Industria de Enfoque</span>
-              <span className="text-xs font-bold text-slate-700 block mt-0.5">{onboardingData.industry || 'Tecnología'}</span>
-            </div>
-            <div className="border-r border-slate-100">
-              <span className="text-[9px] font-extrabold text-slate-400 block uppercase tracking-wider font-mono">Objetivo</span>
-              <span className="text-xs font-bold text-slate-700 block mt-0.5 max-w-[200px] truncate">{onboardingData.objective || 'Progreso'}</span>
-            </div>
-            <div>
-              <span className="text-[9px] font-extrabold text-slate-400 block uppercase tracking-wider font-mono flex items-center justify-between">
-                <span>Progreso General</span>
-                <span className="font-bold text-indigo-600">{progressPercent}%</span>
-              </span>
-              <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden mt-1.5">
-                <div className="bg-indigo-600 h-full rounded-full" style={{ width: `${progressPercent}%` }} />
-              </div>
-            </div>
-          </div>
-
-          {/* Columns */}
-          <div className="grid grid-cols-5 gap-3.5 flex-1 overflow-hidden my-1">
-            {/* Phase 1 */}
-            <div className="bg-slate-100/50 rounded-2xl p-3 border border-slate-200/60 flex flex-col justify-between">
-              <div>
-                <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-widest font-mono border-b border-slate-200 pb-1.5 mb-2.5 flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-indigo-500" /> 1. Académico / Base
-                </h3>
-                <div className="space-y-2 max-h-[460px] overflow-hidden">
-                  {graphNodes.filter(n => n.level === 'base').slice(0, 4).map(node => (
-                    <div key={node.id} className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm">
-                      <div className="flex items-center justify-between gap-1 mb-1">
-                        <span className="text-[10px] font-black text-slate-900 truncate max-w-[120px]">{node.title}</span>
-                        <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded font-mono ${
-                          (nodeStatuses[node.id] || 'no_iniciado') === 'aprendido' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' :
-                          (nodeStatuses[node.id] || 'no_iniciado') === 'en_progreso' ? 'bg-amber-50 text-amber-600 border border-amber-100' :
-                          'bg-slate-50 text-slate-400 border border-slate-100'
-                        }`}>
-                          {(nodeStatuses[node.id] || 'no_iniciado') === 'aprendido' ? 'Completado' :
-                           (nodeStatuses[node.id] || 'no_iniciado') === 'en_progreso' ? 'En Curso' : 'Pendiente'}
-                        </span>
-                      </div>
-                      <p className="text-[9px] text-slate-500 line-clamp-2 leading-tight">{node.description}</p>
-                      {node.relatedTools && node.relatedTools.length > 0 && (
-                        <div className="mt-1 flex flex-wrap gap-0.5">
-                          {node.relatedTools.slice(0, 2).map((t, i) => (
-                            <span key={i} className="text-[8px] bg-slate-100 text-slate-600 px-1 rounded">{t}</span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <span className="text-[8px] text-slate-400 font-mono text-center font-bold">Bases de competencia</span>
-            </div>
-
-            {/* Phase 2 */}
-            <div className="bg-slate-100/50 rounded-2xl p-3 border border-slate-200/60 flex flex-col justify-between">
-              <div>
-                <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-widest font-mono border-b border-slate-200 pb-1.5 mb-2.5 flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-cyan-500" /> 2. Herramientas
-                </h3>
-                <div className="space-y-2 max-h-[460px] overflow-hidden">
-                  {graphNodes.filter(n => n.type === 'tecnico' || n.type === 'herramienta' || n.type === 'blanda').slice(0, 4).map(node => (
-                    <div key={node.id} className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm">
-                      <div className="flex items-center justify-between gap-1 mb-1">
-                        <span className="text-[10px] font-black text-slate-900 truncate max-w-[120px]">{node.title}</span>
-                        <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded font-mono ${
-                          (nodeStatuses[node.id] || 'no_iniciado') === 'aprendido' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' :
-                          (nodeStatuses[node.id] || 'no_iniciado') === 'en_progreso' ? 'bg-amber-50 text-amber-600 border border-amber-100' :
-                          'bg-slate-50 text-slate-400 border border-slate-100'
-                        }`}>
-                          {(nodeStatuses[node.id] || 'no_iniciado') === 'aprendido' ? 'Completado' :
-                           (nodeStatuses[node.id] || 'no_iniciado') === 'en_progreso' ? 'En Curso' : 'Pendiente'}
-                        </span>
-                      </div>
-                      <p className="text-[9px] text-slate-500 line-clamp-2 leading-tight">{node.description}</p>
-                      {node.relatedTools && node.relatedTools.length > 0 && (
-                        <div className="mt-1 flex flex-wrap gap-0.5">
-                          {node.relatedTools.slice(0, 2).map((t, i) => (
-                            <span key={i} className="text-[8px] bg-slate-100 text-slate-600 px-1 rounded">{t}</span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <span className="text-[8px] text-slate-400 font-mono text-center font-bold">Especialización requerida</span>
-            </div>
-
-            {/* Phase 3 */}
-            <div className="bg-slate-100/50 rounded-2xl p-3 border border-slate-200/60 flex flex-col justify-between">
-              <div>
-                <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-widest font-mono border-b border-slate-200 pb-1.5 mb-2.5 flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-amber-500" /> 3. Prácticas / Intern
-                </h3>
-                <div className="space-y-2 max-h-[460px] overflow-hidden">
-                  {graphNodes.filter(n => n.type === 'práctica').slice(0, 4).map(node => (
-                    <div key={node.id} className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm">
-                      <div className="flex items-center justify-between gap-1 mb-1">
-                        <span className="text-[10px] font-black text-slate-900 truncate max-w-[120px]">{node.title}</span>
-                        <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded font-mono ${
-                          (nodeStatuses[node.id] || 'no_iniciado') === 'aprendido' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' :
-                          (nodeStatuses[node.id] || 'no_iniciado') === 'en_progreso' ? 'bg-amber-50 text-amber-600 border border-amber-100' :
-                          'bg-slate-50 text-slate-400 border border-slate-100'
-                        }`}>
-                          {(nodeStatuses[node.id] || 'no_iniciado') === 'aprendido' ? 'Completado' :
-                           (nodeStatuses[node.id] || 'no_iniciado') === 'en_progreso' ? 'En Curso' : 'Pendiente'}
-                        </span>
-                      </div>
-                      <p className="text-[9px] text-slate-500 line-clamp-2 leading-tight">{node.description}</p>
-                      {node.relatedTools && node.relatedTools.length > 0 && (
-                        <div className="mt-1 flex flex-wrap gap-0.5">
-                          {node.relatedTools.slice(0, 2).map((t, i) => (
-                            <span key={i} className="text-[8px] bg-slate-100 text-slate-600 px-1 rounded">{t}</span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <span className="text-[8px] text-slate-400 font-mono text-center font-bold">Inserción temprana</span>
-            </div>
-
-            {/* Phase 4 */}
-            <div className="bg-slate-100/50 rounded-2xl p-3 border border-slate-200/60 flex flex-col justify-between">
-              <div>
-                <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-widest font-mono border-b border-slate-200 pb-1.5 mb-2.5 flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-rose-500" /> 4. Junior / Analista
-                </h3>
-                <div className="space-y-2 max-h-[460px] overflow-hidden">
-                  {graphNodes.filter(n => n.type === 'junior').slice(0, 4).map(node => (
-                    <div key={node.id} className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm">
-                      <div className="flex items-center justify-between gap-1 mb-1">
-                        <span className="text-[10px] font-black text-slate-900 truncate max-w-[120px]">{node.title}</span>
-                        <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded font-mono ${
-                          (nodeStatuses[node.id] || 'no_iniciado') === 'aprendido' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' :
-                          (nodeStatuses[node.id] || 'no_iniciado') === 'en_progreso' ? 'bg-amber-50 text-amber-600 border border-amber-100' :
-                          'bg-slate-50 text-slate-400 border border-slate-100'
-                        }`}>
-                          {(nodeStatuses[node.id] || 'no_iniciado') === 'aprendido' ? 'Completado' :
-                           (nodeStatuses[node.id] || 'no_iniciado') === 'en_progreso' ? 'En Curso' : 'Pendiente'}
-                        </span>
-                      </div>
-                      <p className="text-[9px] text-slate-500 line-clamp-2 leading-tight">{node.description}</p>
-                      {node.relatedTools && node.relatedTools.length > 0 && (
-                        <div className="mt-1 flex flex-wrap gap-0.5">
-                          {node.relatedTools.slice(0, 2).map((t, i) => (
-                            <span key={i} className="text-[8px] bg-slate-100 text-slate-600 px-1 rounded">{t}</span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <span className="text-[8px] text-slate-400 font-mono text-center font-bold">Consolidación</span>
-            </div>
-
-            {/* Phase 5 */}
-            <div className="bg-slate-100/50 rounded-2xl p-3 border border-slate-200/60 flex flex-col justify-between">
-              <div>
-                <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-widest font-mono border-b border-slate-200 pb-1.5 mb-2.5 flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-purple-500" /> 5. Especialista / Senior
-                </h3>
-                <div className="space-y-2 max-h-[460px] overflow-hidden">
-                  {graphNodes.filter(n => n.type === 'especialización' || n.level === 'especialización').slice(0, 4).map(node => (
-                    <div key={node.id} className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm">
-                      <div className="flex items-center justify-between gap-1 mb-1">
-                        <span className="text-[10px] font-black text-slate-900 truncate max-w-[120px]">{node.title}</span>
-                        <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded font-mono ${
-                          (nodeStatuses[node.id] || 'no_iniciado') === 'aprendido' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' :
-                          (nodeStatuses[node.id] || 'no_iniciado') === 'en_progreso' ? 'bg-amber-50 text-amber-600 border border-amber-100' :
-                          'bg-slate-50 text-slate-400 border border-slate-100'
-                        }`}>
-                          {(nodeStatuses[node.id] || 'no_iniciado') === 'aprendido' ? 'Completado' :
-                           (nodeStatuses[node.id] || 'no_iniciado') === 'en_progreso' ? 'En Curso' : 'Pendiente'}
-                        </span>
-                      </div>
-                      <p className="text-[9px] text-slate-500 line-clamp-2 leading-tight">{node.description}</p>
-                      {node.relatedTools && node.relatedTools.length > 0 && (
-                        <div className="mt-1 flex flex-wrap gap-0.5">
-                          {node.relatedTools.slice(0, 2).map((t, i) => (
-                            <span key={i} className="text-[8px] bg-slate-100 text-slate-600 px-1 rounded">{t}</span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <span className="text-[8px] text-slate-400 font-mono text-center font-bold">Alta Dirección / Seniority</span>
-            </div>
-          </div>
-
-          {/* Footer */}
-          <div className="flex items-center justify-between border-t border-slate-200 pt-3 text-[10px] text-slate-400 font-mono">
-            <span>© {new Date().getFullYear()} Journey AI - Copiloto de Desarrollo Profesional</span>
-            <span>https://ai.studio/build · Página 1 de 2</span>
-          </div>
-        </div>
-
-        {/* PAGE 2: Timeline Progression Plan */}
-        {customTemplate && customTemplate.careerProgression && (
-          <div 
-            id="pdf-page-2"
-            style={{ width: '1188px', height: '840px' }}
-            className="bg-slate-50 p-8 flex flex-col justify-between text-slate-800 font-sans"
-          >
-            {/* Header */}
-            <div className="flex items-center justify-between border-b-2 border-indigo-100 pb-4">
-              <div>
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="text-[10px] font-extrabold uppercase tracking-widest text-white bg-indigo-600 px-3 py-1 rounded-full">
-                    Journey AI
-                  </span>
-                  <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-2 py-1 rounded-md border border-indigo-100 uppercase font-mono">
-                    PLAN DE ACCIÓN Y PROGRESIÓN DE CARRERA (IA)
-                  </span>
-                </div>
-                <h1 className="text-2xl font-black text-slate-900 leading-none">
-                  Línea de Progresión Estratégica
-                </h1>
-                <p className="text-xs text-slate-500 mt-1">
-                  Pasos sugeridos para evolucionar desde tu cargo actual al siguiente nivel directivo.
-                </p>
-              </div>
-              <div className="text-right">
-                <span className="text-[11px] font-medium text-indigo-600 bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-100">
-                  {onboardingData.fullName || onboardingData.email}
-                </span>
-              </div>
-            </div>
-
-            {/* Career Timeline Blocks */}
-            <div className="grid grid-cols-3 gap-6 my-5 flex-1 overflow-hidden">
-              {customTemplate.careerProgression.slice(0, 3).map((item, idx) => (
-                <div key={idx} className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col justify-between h-full">
-                  <div>
-                    <div className="flex items-center justify-between mb-3">
-                      <span className="h-7 w-7 rounded-full bg-indigo-50 border border-indigo-100 flex items-center justify-center text-xs font-black text-indigo-600 font-mono">
-                        {idx + 1}
-                      </span>
-                      <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 bg-slate-50 border border-slate-100 px-2 py-0.5 rounded">
-                        {item.stage}
-                      </span>
-                    </div>
-
-                    <h3 className="text-sm font-extrabold text-slate-900 mb-2 leading-snug">{item.roleTitle}</h3>
-                    <p className="text-[10.5px] text-slate-500 leading-relaxed mb-4">{item.description}</p>
-                  </div>
-
-                  <div className="space-y-3.5 border-t border-slate-100 pt-3.5">
-                    <div>
-                      <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-widest font-mono block mb-1">🛠️ Habilidades</span>
-                      <div className="flex flex-wrap gap-1">
-                        {item.skills.slice(0, 4).map((skill, sIdx) => (
-                          <span key={sIdx} className="text-[8.5px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-medium">{skill}</span>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div>
-                      <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-widest font-mono block mb-1">💻 Herramientas</span>
-                      <div className="flex flex-wrap gap-1">
-                        {item.tools.slice(0, 4).map((tool, tIdx) => (
-                          <span key={tIdx} className="text-[8.5px] bg-indigo-50 text-indigo-600 border border-indigo-100/40 px-1.5 py-0.5 rounded font-medium">{tool}</span>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div>
-                      <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-widest font-mono block mb-1">📚 Enfoques</span>
-                      <div className="flex flex-wrap gap-1">
-                        {item.knowledge.slice(0, 3).map((know, kIdx) => (
-                          <span key={kIdx} className="text-[8.5px] bg-purple-50 text-purple-600 border border-purple-100/40 px-1.5 py-0.5 rounded font-medium">{know}</span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Bottom Recommendation Panel */}
-            <div className="bg-indigo-900 text-white rounded-2xl p-4 flex items-center justify-between gap-6 shadow-md border border-indigo-850">
-              <div className="flex items-center gap-3">
-                <div className="bg-white/10 p-2 rounded-xl">
-                  <span>🏆</span>
-                </div>
-                <div>
-                  <h4 className="text-[11px] font-black uppercase tracking-wider font-mono text-indigo-200">Recomendación Clave del Evaluador de Talento AI</h4>
-                  <p className="text-[11px] text-indigo-50 mt-0.5">
-                    "Focaliza tu portafolio de CV en los Proyectos Recomendados. Resolver retos de negocio reales con las herramientas clave de este PDF te dará la mayor ventaja en tus futuras entrevistas."
-                  </p>
-                </div>
-              </div>
-              <div className="text-[9px] font-mono text-indigo-300 bg-white/5 border border-white/10 px-3 py-1.5 rounded-xl uppercase shrink-0">
-                LÍNEA VALIDADA POR GEMINI AI
-              </div>
-            </div>
-
-            {/* Footer */}
-            <div className="flex items-center justify-between border-t border-slate-200 pt-3 text-[10px] text-slate-400 font-mono">
-              <span>© {new Date().getFullYear()} Journey AI - Copiloto de Desarrollo Profesional</span>
-              <span>https://ai.studio/build · Página 2 de 2</span>
-            </div>
-          </div>
-        )}
-      </div>
 
       {/* SVG CSS FLOW ANIMATION HOOKS */}
       <style>{`

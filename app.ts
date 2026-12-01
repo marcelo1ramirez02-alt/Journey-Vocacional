@@ -271,17 +271,21 @@ app.post('/api/industries', async (req, res) => {
 // 2. API route: Generate dynamic structured CareerTemplate for custom careers/industries
 app.post('/api/roadmap', async (req, res) => {
   try {
-    const { career, industry, currentPosition, stage } = req.body;
+    const { career, industry, currentPosition, stage, location } = req.body;
     if (!career || typeof career !== 'string') {
       return res.status(400).json({ error: 'career is required and must be a string' });
     }
 
     const targetIndustry = industry || 'General';
+    const locationClause =
+      location && typeof location === 'string' && location.trim() && location.trim().toLowerCase() !== 'perú'
+        ? ` ubicado en "${location.trim()}, Perú" (adapta ejemplos de empresas, sectores económicos, proyectos de portafolio y oportunidades de prácticas al contexto real de ${location.trim()} y del mercado laboral peruano/remoto)`
+        : ' en Perú';
 
     const numProgressionNodes = currentPosition ? 6 : 3;
     const isPracticeOrJunior = currentPosition && (currentPosition.toLowerCase().includes('practica') || currentPosition.toLowerCase().includes('puesto junior') || currentPosition.toLowerCase().includes('junior') || currentPosition.toLowerCase().includes('auxiliar'));
 
-    let prompt = `Eres el mejor orientador profesional y experto en reclutamiento corporativo. Tu objetivo es diseñar un mapa de carrera interactivo, realista y de altísimo valor para un profesional de la carrera de "${career}", especializado/adaptado para trabajar en la industria de "${targetIndustry}".`;
+    let prompt = `Eres el mejor orientador profesional y experto en reclutamiento corporativo en Perú. Tu objetivo es diseñar un mapa de carrera interactivo, realista y de altísimo valor para un estudiante o profesional${locationClause} de la carrera de "${career}", especializado/adaptado para trabajar en la industria de "${targetIndustry}".`;
 
     if (currentPosition) {
       prompt += ` El usuario se encuentra en la etapa de "${stage || ''}" con el puesto actual, anterior o de interés: "${currentPosition}". Analiza este puesto detalladamente junto con la carrera para proyectar su crecimiento personalizado, sugerir alternativas inteligentes de carrera o puestos continuos idóneos dentro de la industria de "${targetIndustry}".`;
@@ -502,17 +506,25 @@ app.post('/api/roadmap', async (req, res) => {
 // 3. API route: Generate 3 Vocational Career Path Recommendations from the 40-career database
 app.post('/api/vocational/recommend', async (req, res) => {
   try {
-    const { studentProfile, careersCatalog, conversationHistory } = req.body;
+    const { studentProfile, careersCatalog, conversationHistory, regionalContextSummary } = req.body;
     if (!studentProfile || !Array.isArray(careersCatalog) || careersCatalog.length === 0) {
       return res.status(400).json({ error: 'studentProfile y careersCatalog son requeridos' });
     }
+
+    const studentLoc = [studentProfile.distrito, studentProfile.region]
+      .filter((v) => typeof v === 'string' && v.trim().length > 0)
+      .join(', ');
 
     const prompt = `Eres el orientador vocacional con IA de Journey, diseñado para ayudar a estudiantes de 4.° y 5.° de secundaria (15 a 17 años) en Perú y a sus familias a descubrir qué estudiar.
 REGLAS ESTRICTAS DEL RETO:
 - La herramienta ORIENTA, NO DECIDE por el estudiante. Usa un tono cercano, empático, motivador y en lenguaje muy simple (sin tecnicismos complicados), ideal para un joven de 16 años y su familia.
 - Debes elegir EXACTAMENTE 3 caminos posibles (carreras universitarias y/o programas técnicos) EXCLUSIVAMENTE de la base de datos de 40 carreras proporcionada abajo.
 - Cruza los intereses, fortalezas, estilo de trabajo deseado ("estiloTrabajo"), cursos donde mejor le va, cosas que quiere evitar ("cursosOActividadesAEvitar" — DESCARTA opciones que choquen directamente con lo que dijo querer evitar), su presupuesto/plan familiar inferido y su preocupación familiar.
-- Basa tus explicaciones ("whyItFitsStudent" y "familyPeaceOfMind") en detalles concretos que el estudiante contó durante la conversación de 20 mensajes.
+${studentLoc
+        ? `- UBICACIÓN GEOGRÁFICA PRIORITARIA DEL ESTUDIANTE: "${studentLoc}" (Perú). Adapta TODAS tus explicaciones ("counselorGreeting", "whyItFitsStudent", "familyPeaceOfMind" y "suggestedJobRoles") a la realidad educativa, económica y laboral de "${studentLoc}": menciona qué oportunidades existen en su región/distrito o regiones cercanas, el ahorro en estadía/mudanza cuando hay universidades o institutos locales, o las alternativas de becas y modalidad a distancia si corresponde. Para un programa técnico, usa institutos tecnológicos; para una carrera universitaria, usa universidades.${regionalContextSummary ? `\n- OFERTA DE EDUCACIÓN SUPERIOR CERCANA DETECTADA PARA SU UBICACIÓN (se indica el tipo de institución por camino):\n${regionalContextSummary}` : ''}`
+        : ''
+      }
+- Basa tus explicaciones ("whyItFitsStudent" y "familyPeaceOfMind") en detalles concretos del perfil y respuestas del estudiante.
 - Si el presupuesto del estudiante es ajustado (ej. menor o igual a S/ 800), busca trabajar pronto, o aún no han hablado de costos en casa (plan flexible), asegúrate de incluir al menos 1 o 2 Programas Técnicos de 3 años y/o mencionar claramente la viabilidad en universidades/institutos públicos (pensión S/ 0) o becas (como Beca 18).
 - Explica con total claridad POR QUÉ cada camino encaja específicamente con este joven y agrega una nota directa de tranquilidad para su familia que responda a su preocupación y realidad económica.
 

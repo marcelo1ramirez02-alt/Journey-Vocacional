@@ -95,6 +95,11 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleUpdateOnboardingData = (updated: OnboardingData) => {
+    setOnboardingData(updated);
+    localStorage.setItem('journey_user_profile', JSON.stringify(updated));
+  };
+
   const handleResetProfile = () => {
     setOnboardingCompleted(false);
     setOnboardingActive(true);
@@ -166,6 +171,7 @@ export default function App() {
           <div className="pt-10 scroll-mt-20">
             <RoadmapView 
               onboardingData={onboardingData!} 
+              onUpdateOnboardingData={handleUpdateOnboardingData}
               onReset={handleResetProfile}
             />
           </div>

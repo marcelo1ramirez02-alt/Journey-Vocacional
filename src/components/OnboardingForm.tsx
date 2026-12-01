@@ -19,6 +19,7 @@ import {
 import {
   MANANTIAL_CAREERS
 } from '../data/manantialData';
+import { PERU_REGIONS } from '../data/universities';
 import {
   fetchCareersFromSupabase
 } from '../lib/supabaseClient';
@@ -67,6 +68,8 @@ interface RecommendationRequestPayload {
     edad: number;
     grado: string;
     ciudad: string;
+    region?: string;
+    distrito?: string;
     intereses: string;
     fortalezas: string;
     estiloTrabajo: string;
@@ -171,9 +174,11 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
   // Student turn number (1..10), where each turn = 1 AI message + 1 Student message (total 20 messages)
   const [studentTurnNumber, setStudentTurnNumber] = useState<number>(1);
 
-  // Anonymous alias & school grade
+  // Anonymous alias, school grade & location (Region + District)
   const [anonymousAlias, setAnonymousAlias] = useState<string>('Estudiante Explorador');
   const [selectedGrado, setSelectedGrado] = useState<string>('5.° de secundaria');
+  const [selectedRegion, setSelectedRegion] = useState<string>('');
+  const [selectedDistrito, setSelectedDistrito] = useState<string>('');
 
   // Dynamic accumulated profile & working hypothesis inferred progressively by the LLM
   const [accumulatedProfile, setAccumulatedProfile] =
@@ -507,7 +512,10 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
             alias: `${anonymousAlias.trim() || 'Estudiante Anónimo'} (${selectedGrado})`,
             edad: selectedGrado.includes('4') ? 15 : 16,
             grado: selectedGrado,
-            ciudad: 'Perú',
+            ciudad:
+              [selectedDistrito.trim(), selectedRegion].filter(Boolean).join(', ') || 'Perú',
+            region: selectedRegion,
+            distrito: selectedDistrito.trim(),
             intereses: nextProfileState.intereses || updatedQaLog[0]?.answer || '',
             fortalezas: nextProfileState.fortalezas || updatedQaLog[1]?.answer || '',
             estiloTrabajo: nextProfileState.estiloTrabajo || '',
@@ -615,6 +623,8 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
         edad: sp.edad,
         grado: sp.grado,
         ciudad: sp.ciudad,
+        region: sp.region || selectedRegion,
+        distrito: sp.distrito ?? selectedDistrito.trim(),
         intereses: sp.intereses,
         fortalezas: sp.fortalezas,
         estiloTrabajo: sp.estiloTrabajo,
@@ -703,39 +713,81 @@ export default function OnboardingForm({ onSubmit, onCancel }: OnboardingFormPro
         </div>
       </div>
 
-      {/* Anonymous Alias & Grade Bar */}
-      <div className="mb-4 bg-brand-bg border-2 border-brand-charcoal p-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div className="flex-1">
-          <label className="block text-[9px] font-black font-mono uppercase text-brand-charcoal/70 mb-1">
-            TU APODO O ALIAS ANÓNIMO EN EL CHAT
-          </label>
-          <input
-            type="text"
-            value={anonymousAlias}
-            onChange={(e) => setAnonymousAlias(e.target.value)}
-            className="w-full border-2 border-brand-charcoal bg-white px-3 py-1 text-xs font-mono font-bold text-brand-charcoal focus:border-brand-blue focus:outline-none"
-            placeholder="Ej. Explorador Gamer, Creativa16..."
-          />
+      {/* Anonymous Alias, Grade, Region & District Bar */}
+      <div className="mb-4 bg-brand-bg border-2 border-brand-charcoal p-3 space-y-3">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+          <div className="flex-1">
+            <label className="block text-[9px] font-black font-mono uppercase text-brand-charcoal/70 mb-1">
+              TU APODO O ALIAS ANÓNIMO EN EL CHAT
+            </label>
+            <input
+              type="text"
+              value={anonymousAlias}
+              onChange={(e) => setAnonymousAlias(e.target.value)}
+              className="w-full border-2 border-brand-charcoal bg-white px-3 py-1 text-xs font-mono font-bold text-brand-charcoal focus:border-brand-blue focus:outline-none"
+              placeholder="Ej. Explorador Gamer, Creativa16..."
+            />
+          </div>
+          <div>
+            <label className="block text-[9px] font-black font-mono uppercase text-brand-charcoal/70 mb-1">
+              GRADO ESCOLAR
+            </label>
+            <div className="flex gap-1.5">
+              {['4.° de secundaria', '5.° de secundaria'].map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => setSelectedGrado(g)}
+                  className={`px-2.5 py-1 text-[10px] font-mono font-black uppercase border-2 border-brand-charcoal cursor-pointer ${
+                    selectedGrado === g
+                      ? 'bg-brand-blue text-white'
+                      : 'bg-white text-brand-charcoal'
+                  }`}
+                >
+                  {g}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
-        <div>
-          <label className="block text-[9px] font-black font-mono uppercase text-brand-charcoal/70 mb-1">
-            GRADO ESCOLAR
-          </label>
-          <div className="flex gap-1.5">
-            {['4.° de secundaria', '5.° de secundaria'].map((g) => (
-              <button
-                key={g}
-                type="button"
-                onClick={() => setSelectedGrado(g)}
-                className={`px-2.5 py-1 text-[10px] font-mono font-black uppercase border-2 border-brand-charcoal cursor-pointer ${
-                  selectedGrado === g
-                    ? 'bg-brand-blue text-white'
-                    : 'bg-white text-brand-charcoal'
-                }`}
-              >
-                {g}
-              </button>
-            ))}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-brand-charcoal/15 pt-2.5">
+          <div>
+            <label
+              htmlFor="onboarding-region-select"
+              className="block text-[9px] font-black font-mono uppercase text-brand-charcoal/70 mb-1"
+            >
+              REGIÓN (PARA BUSCAR UNIVERSIDADES CERCANAS)
+            </label>
+            <select
+              id="onboarding-region-select"
+              value={selectedRegion}
+              onChange={(e) => setSelectedRegion(e.target.value)}
+              className="w-full border-2 border-brand-charcoal bg-white px-2.5 py-1 text-xs font-mono font-bold text-brand-charcoal focus:border-brand-blue focus:outline-none"
+            >
+              <option value="">— Selecciona tu región —</option>
+              {PERU_REGIONS.map((reg) => (
+                <option key={reg} value={reg}>
+                  {reg}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label
+              htmlFor="onboarding-distrito-input"
+              className="block text-[9px] font-black font-mono uppercase text-brand-charcoal/70 mb-1"
+            >
+              DISTRITO O PROVINCIA (OPCIONAL)
+            </label>
+            <input
+              id="onboarding-distrito-input"
+              type="text"
+              value={selectedDistrito}
+              onChange={(e) => setSelectedDistrito(e.target.value)}
+              className="w-full border-2 border-brand-charcoal bg-white px-3 py-1 text-xs font-mono font-bold text-brand-charcoal focus:border-brand-blue focus:outline-none"
+              placeholder="Ej. Los Olivos, San Juan de Lurigancho, Trujillo..."
+            />
           </div>
         </div>
       </div>
