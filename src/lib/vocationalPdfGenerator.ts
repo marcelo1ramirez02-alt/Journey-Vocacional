@@ -105,7 +105,7 @@ async function renderJourneyLogoPngDataUrl(): Promise<string | null> {
 }
 
 function cleanPdfText(input?: string | null): string {
-  if (!input) return '';
+  if (typeof input !== 'string' || !input) return '';
   return input
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '')
     .replace(/[➔➜➝➞⟶→]/g, '->')
@@ -120,6 +120,16 @@ function cleanPdfText(input?: string | null): string {
     .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, '')
     .replace(/[ \t]+/g, ' ')
     .trim();
+}
+
+function getBaseUrl(input?: string): string {
+  if (!input) return '';
+  try {
+    const url = new URL(/^https?:\/\//i.test(input) ? input : `https://${input}`);
+    return url.hostname.replace(/^www\./i, '');
+  } catch {
+    return input.replace(/^https?:\/\//i, '').replace(/^www\./i, '').split('/')[0];
+  }
 }
 
 function setFill(pdf: jsPDF, rgb: RGB) {
@@ -265,13 +275,15 @@ function drawBadge(
   bg: RGB,
   fg: RGB,
   bordered: boolean = true,
-  borderCol: RGB = COLORS.charcoal
+  borderCol: RGB = COLORS.charcoal,
+  fontSize: number = 6.5,
+  font: 'helvetica' | 'courier' = 'courier'
 ): number {
   const clean = cleanPdfText(text).toUpperCase();
-  pdf.setFont('courier', 'bold');
-  pdf.setFontSize(6.5);
+  pdf.setFont(font, 'bold');
+  pdf.setFontSize(fontSize);
   const w = pdf.getTextWidth(clean) + 4;
-  const h = 4.6;
+  const h = Math.max(4.6, fontSize * 0.55 + 1.2);
   setFill(pdf, bg);
   if (bordered) {
     setStroke(pdf, borderCol);
@@ -281,7 +293,7 @@ function drawBadge(
     pdf.rect(x, y, w, h, 'F');
   }
   setTextCol(pdf, fg);
-  pdf.text(clean, x + 2, y + 3.2);
+  pdf.text(clean, x + 2, y + Math.max(3.2, fontSize * 0.49));
   return w;
 }
 
@@ -471,6 +483,52 @@ function buildFallbackTemplateForPath(path: RecommendedCareerPath): CareerTempla
     description: path.whyItFitsStudent,
     foundations,
     tools,
+    areas
+  };
+}
+
+function getCareerLevelRoles(path: RecommendedCareerPath, template: CareerTemplate): string {
+  const areas = template.areas || [];
+  const collect = (pick: (area: CareerTemplate['areas'][number]) => string) =>
+    [...new Set(areas.map(pick).map((role) => cleanPdfText(role)).filter(Boolean))].slice(0, 2);
+  const fallback = path.suggestedJobRoles.filter(Boolean);
+  const roles = [
+    ['Practicantes', collect((area) => area.practiceRole?.title)],
+    ['Junior', collect((area) => area.juniorRole?.title)],
+    ['Senior', collect((area) => area.specRole?.title)]
+  ] as const;
+  return roles.map(([level, titles], index) => {
+    const selected = titles.length ? titles : [fallback[index] || path.nombre];
+    return `${level}: ${selected.join(' · ')}`;
+  }).join('\n');
+}
+
+function getPathSkills(template: CareerTemplate): string {
+  const skills = [
+    ...(Array.isArray(template.tools) ? template.tools.map((tool) => tool?.title) : []),
+    ...(Array.isArray(template.areas)
+      ? template.areas.flatMap((area) =>
+          Array.isArray(area?.subareas) ? area.subareas.map((subarea) => subarea?.skills) : []
+        )
+      : [])
+  ]
+    .filter((skill): skill is string => typeof skill === 'string')
+    .map((skill) => cleanPdfText(skill))
+    .filter(Boolean);
+  return [...new Set(skills)].slice(0, 3).join(' · ') || 'Comunicación, análisis y trabajo en equipo';
+}
+
+function completeTemplateForPdfGraph(path: RecommendedCareerPath, template: CareerTemplate): CareerTemplate {
+  const fallback = buildFallbackTemplateForPath(path);
+  const areas = [0, 1, 2].map((index) => {
+    const area = template.areas?.[index];
+    return area?.practiceRole ? area : fallback.areas[index];
+  });
+
+  return {
+    ...template,
+    foundations: Array.isArray(template.foundations) ? template.foundations : fallback.foundations,
+    tools: Array.isArray(template.tools) ? template.tools : fallback.tools,
     areas
   };
 }
@@ -753,8 +811,8 @@ export async function generateVocationalJourneyPDF({
     shadowOffset: 1.5,
     shadowColor: COLORS.blue
   });
-  pdf.setFont('courier', 'bold');
-  pdf.setFontSize(11);
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(12);
   setTextCol(pdf, COLORS.white);
   pdf.text('MESA DE DECISION · 3 CAMINOS RECOMENDADOS', PAGE_W / 2, 156.5, {
     align: 'center'
@@ -775,10 +833,19 @@ export async function generateVocationalJourneyPDF({
   paths.forEach((path, idx) => {
     const cx = MARGIN_X + idx * (card3W + gap3);
     const cy = 179;
-    const ch = 90;
+    const ch = 101;
     const isTech =
       path.tipo.toLowerCase().includes('técnic') || path.tipo.toLowerCase().includes('tecnic');
     const isSelected = path.nombre.trim().toLowerCase() === activeCareerName.trim().toLowerCase();
+    const summaryInstitutions = isTech
+      ? (() => {
+          const matches = getRecommendedInstitutesForPath(path, effectiveData, institutes, 2);
+          return [...matches.publicas, ...matches.privadas].map((item) => item.institute.nombre).slice(0, 2);
+        })()
+      : (() => {
+          const matches = getRecommendedUniversitiesForPath(path, effectiveData, universities, 2);
+          return [...matches.publicas, ...matches.privadas].map((item) => item.university.nombre).slice(0, 2);
+        })();
 
     drawBrutalistCard(pdf, cx, cy, card3W, ch, {
       fill: isSelected ? COLORS.softBlueBg : COLORS.white,
@@ -788,25 +855,58 @@ export async function generateVocationalJourneyPDF({
 
     drawBadge(
       pdf,
-      `CAMINO ${idx + 1} · ${path.affinityScore}% AFINIDAD`,
+      `CAMINO ${idx + 1}`,
       cx + 4,
       cy + 6,
       COLORS.charcoal,
       COLORS.white,
       false
     );
+    drawBadge(
+      pdf,
+      `${path.affinityScore}% AFINIDAD`,
+      cx + 4,
+      cy + 12,
+      COLORS.blue,
+      COLORS.white,
+      false,
+      COLORS.blue,
+      9,
+      'helvetica'
+    );
 
     const endTitleY = drawClampedText(
       pdf,
       path.nombre.toUpperCase(),
       cx + 4,
-      cy + 20,
+      cy + 24,
       card3W - 8,
       4,
-      { font: 'helvetica', style: 'bold', fontSize: 11.2, lineHeightMm: 5, color: COLORS.charcoal }
+      { font: 'helvetica', style: 'bold', fontSize: 13, lineHeightMm: 5.8, color: COLORS.charcoal }
     );
 
-    drawClampedText(pdf, `Area: ${path.area}`, cx + 4, Math.max(endTitleY + 4, cy + 44), card3W - 8, 1, {
+    const institutionLabelY = Math.max(endTitleY + 3, cy + 33);
+    drawClampedText(
+      pdf,
+      isTech ? 'INSTITUTOS RELACIONADOS' : 'UNIVERSIDADES RELACIONADAS',
+      cx + 4,
+      institutionLabelY,
+      card3W - 8,
+      1,
+      { font: 'helvetica', style: 'bold', fontSize: 6.5, color: isTech ? COLORS.emerald : COLORS.blue }
+    );
+    const institutionsEndY = drawClampedText(
+      pdf,
+      summaryInstitutions.length ? summaryInstitutions.join(' · ') : 'Consulta opciones en las páginas de detalle',
+      cx + 4,
+      institutionLabelY + 5,
+      card3W - 8,
+      2,
+      { font: 'helvetica', style: 'normal', fontSize: 6.5, lineHeightMm: 3.2, color: COLORS.charcoal }
+    );
+
+    const areaY = Math.max(cy + 51, institutionsEndY + 3);
+    drawClampedText(pdf, `Area: ${path.area}`, cx + 4, areaY, card3W - 8, 1, {
       font: 'courier',
       style: 'bold',
       fontSize: 7.8,
@@ -817,24 +917,25 @@ export async function generateVocationalJourneyPDF({
       pdf,
       path.tipo,
       cx + 4,
-      cy + 52,
+      areaY + 6,
       isTech ? COLORS.emeraldBg : COLORS.lightBlue,
       isTech ? COLORS.emerald : COLORS.blue
     );
 
     setStroke(pdf, COLORS.borderLight);
     pdf.setLineWidth(0.35);
-    pdf.line(cx + 4, cy + 64, cx + card3W - 4, cy + 64);
+    pdf.line(cx + 4, areaY + 17, cx + card3W - 4, areaY + 17);
 
     drawClampedText(
       pdf,
       `${path.duracion_anios} anos · S/ ${path.pension_mensual_min_soles_ref} a S/ ${path.pension_mensual_max_soles_ref}/mes`,
       cx + 4,
-      cy + 72,
+      areaY + 25,
       card3W - 8,
       2,
-      { font: 'courier', style: 'bold', fontSize: 7.6, lineHeightMm: 4, color: COLORS.blue }
+      { font: 'courier', style: 'bold', fontSize: 8.6, lineHeightMm: 4.2, color: COLORS.blue }
     );
+
   });
 
   // =========================================================================
@@ -1282,7 +1383,7 @@ export async function generateVocationalJourneyPDF({
     });
     drawBadge(
       pdf,
-      'REQUISITOS / CURSOS DEL COLE',
+      'REQUISITOS, CURSOS Y HABILIDADES',
       stackX + 3.5,
       78,
       COLORS.bg,
@@ -1290,12 +1391,12 @@ export async function generateVocationalJourneyPDF({
     );
     drawClampedText(
       pdf,
-      `${path.requisitos}\nCursos: ${path.cursos_relacionados.replace(/;/g, ' · ')}`,
+      `${path.requisitos}\nCursos: ${path.cursos_relacionados.replace(/;/g, ' · ')}\nHabilidades: ${getPathSkills(template)}`,
       stackX + 3.5,
       87.5,
       stackW - 7,
-      3,
-      { font: 'helvetica', style: 'bold', fontSize: 7.8, lineHeightMm: 3.9 }
+      5,
+      { font: 'helvetica', style: 'bold', fontSize: 7, lineHeightMm: 3 }
     );
 
     // Derecha 3: Salidas y puestos laborales
@@ -1313,12 +1414,12 @@ export async function generateVocationalJourneyPDF({
     );
     drawClampedText(
       pdf,
-      path.salidas_laborales.replace(/;/g, ' · '),
+      getCareerLevelRoles(path, template),
       stackX + 3.5,
       120,
       stackW - 7,
       3,
-      { font: 'helvetica', style: 'bold', fontSize: 7.9, lineHeightMm: 3.9 }
+      { font: 'helvetica', style: 'bold', fontSize: 7.7, lineHeightMm: 3.6 }
     );
 
     // Banda media: Universidades y Becas Vinculadas en la Carrera
@@ -1327,14 +1428,14 @@ export async function generateVocationalJourneyPDF({
       shadowOffset: 1.3,
       shadowColor: COLORS.blue
     });
-    pdf.setFont('courier', 'bold');
-    pdf.setFontSize(9.6);
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(11.5);
     setTextCol(pdf, COLORS.white);
     pdf.text(isTech ? 'INSTITUTOS Y BECAS VINCULADOS AL PROGRAMA TECNICO' : 'UNIVERSIDADES Y BECAS VINCULADAS EN LA CARRERA', PAGE_W / 2, 149, {
       align: 'center'
     });
-    pdf.setFont('courier', 'bold');
-    pdf.setFontSize(6.8);
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7.8);
     setTextCol(pdf, COLORS.lightBlue);
     pdf.text(
       cleanPdfText(
@@ -1384,27 +1485,27 @@ export async function generateVocationalJourneyPDF({
           iy + 5.5,
           colW - 5,
           2,
-          { font: 'helvetica', style: 'bold', fontSize: 7.6, lineHeightMm: 3.4 }
+          { font: 'helvetica', style: 'bold', fontSize: 9.5, lineHeightMm: 4 }
         );
         drawClampedText(pdf, item.locationLabel, MARGIN_X + 2.5, endName + 0.8, colW - 5, 1, {
           font: 'courier',
           style: 'bold',
-          fontSize: 6.3,
+          fontSize: 7,
           color: COLORS.emerald
         });
         drawClampedText(pdf, item.matchedCareerName, MARGIN_X + 2.5, iy + 20.5, colW - 5, 2, {
           font: 'helvetica',
           style: 'normal',
-          fontSize: 6.7,
-          lineHeightMm: 3,
+          fontSize: 7.5,
+          lineHeightMm: 3.3,
           color: COLORS.mutedText
         });
         pdf.setFont('courier', 'bold');
-        pdf.setFontSize(6.2);
+        pdf.setFontSize(5.7);
         setTextCol(pdf, COLORS.blue);
         if (item.university.sitioWeb) {
-          pdf.text('Sitio web ->', MARGIN_X + 2.5, iy + 28);
-          pdf.link(MARGIN_X + 2, iy + 24.5, 28, 4.5, { url: item.university.sitioWeb });
+          pdf.text(cleanPdfText(`Sitio web -> ${getBaseUrl(item.university.sitioWeb)}`), MARGIN_X + 2.5, iy + 28);
+          pdf.link(MARGIN_X + 2, iy + 24.5, colW - 4, 4.5, { url: item.university.sitioWeb });
         } else {
           pdf.text('Programa registrado', MARGIN_X + 2.5, iy + 28);
         }
@@ -1438,27 +1539,27 @@ export async function generateVocationalJourneyPDF({
           iy + 5.5,
           colW - 5,
           2,
-          { font: 'helvetica', style: 'bold', fontSize: 7.6, lineHeightMm: 3.4 }
+          { font: 'helvetica', style: 'bold', fontSize: 9.5, lineHeightMm: 4 }
         );
         drawClampedText(pdf, item.locationLabel, privColX + 2.5, endName + 0.8, colW - 5, 1, {
           font: 'courier',
           style: 'bold',
-          fontSize: 6.3,
+          fontSize: 7,
           color: COLORS.blue
         });
         drawClampedText(pdf, item.matchedCareerName, privColX + 2.5, iy + 20.5, colW - 5, 2, {
           font: 'helvetica',
           style: 'normal',
-          fontSize: 6.7,
-          lineHeightMm: 3,
+          fontSize: 7.5,
+          lineHeightMm: 3.3,
           color: COLORS.mutedText
         });
         pdf.setFont('courier', 'bold');
-        pdf.setFontSize(6.2);
+        pdf.setFontSize(5.7);
         setTextCol(pdf, COLORS.blue);
         if (item.university.sitioWeb) {
-          pdf.text('Sitio web ->', privColX + 2.5, iy + 28);
-          pdf.link(privColX + 2, iy + 24.5, 28, 4.5, { url: item.university.sitioWeb });
+          pdf.text(cleanPdfText(`Sitio web -> ${getBaseUrl(item.university.sitioWeb)}`), privColX + 2.5, iy + 28);
+          pdf.link(privColX + 2, iy + 24.5, colW - 4, 4.5, { url: item.university.sitioWeb });
         } else {
           pdf.text('Programa registrado', privColX + 2.5, iy + 28);
         }
@@ -1492,12 +1593,12 @@ export async function generateVocationalJourneyPDF({
           iy + 5.5,
           colW - 5,
           2,
-          { font: 'helvetica', style: 'bold', fontSize: 7.8, lineHeightMm: 3.4 }
+          { font: 'helvetica', style: 'bold', fontSize: 8.7, lineHeightMm: 3.7 }
         );
         drawClampedText(pdf, bItem.institucion, becaColX + 2.5, endName + 1, colW - 5, 1, {
           font: 'courier',
           style: 'bold',
-          fontSize: 6.3,
+          fontSize: 7,
           color: COLORS.amber
         });
         drawClampedText(
@@ -1507,13 +1608,13 @@ export async function generateVocationalJourneyPDF({
           iy + 20.5,
           colW - 5,
           2,
-          { font: 'helvetica', style: 'normal', fontSize: 6.8, color: COLORS.charcoal }
+          { font: 'helvetica', style: 'normal', fontSize: 7.6, color: COLORS.charcoal }
         );
         pdf.setFont('courier', 'bold');
-        pdf.setFontSize(6.2);
+        pdf.setFontSize(5.6);
         setTextCol(pdf, COLORS.blue);
-        pdf.text('Bases y web ->', becaColX + 2.5, iy + 28);
-        pdf.link(becaColX + 2, iy + 24.5, 30, 4.5, { url: bItem.enlaceOficial });
+        pdf.text(cleanPdfText(`Bases y web -> ${getBaseUrl(bItem.enlaceOficial)}`), becaColX + 2.5, iy + 28);
+        pdf.link(becaColX + 2, iy + 24.5, colW - 4, 4.5, { url: bItem.enlaceOficial });
       }
     }
 
@@ -1544,11 +1645,12 @@ export async function generateVocationalJourneyPDF({
     setTextCol(pdf, COLORS.charcoal);
     pdf.text(cleanPdfText(path.nombre.toUpperCase()), PAGE_W / 2, 29.5, { align: 'center' });
 
+    const graphTemplate = completeTemplateForPdfGraph(path, template);
     const graphNodes = generateDynamicGraph(
       path.nombre,
       'estudiante',
       path.area,
-      template,
+      graphTemplate,
       ''
     );
 
